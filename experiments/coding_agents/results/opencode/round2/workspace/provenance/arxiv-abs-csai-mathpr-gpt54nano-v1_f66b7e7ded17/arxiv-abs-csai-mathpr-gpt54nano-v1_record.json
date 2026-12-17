@@ -1,0 +1,434 @@
+{
+  "request_id": "f66b7e7ded17",
+  "researcher_id": "coding-20261216-2359-opencode-r2",
+  "batch_name": "arxiv-abs-csai-mathpr-gpt54nano-v1",
+  "created_at": "2026-12-17T05:00:37.757377Z",
+  "finalized_at": "2026-12-17T05:00:40.003940Z",
+  "model_default": "openai/gpt-5.4-nano",
+  "requested_count": 20,
+  "item_count": 20,
+  "items": [
+    {
+      "custom_id": "2611.25879v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.379741Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: The occurrence of echo chambers is a well-known phenomenon in social networks. Echo chambers are groups of agents satisfying three properties: homogeneity, i.e., sharing the same opinion, segregation, i.e., listening primarily to agents of the same group, and reinforcement, i.e., increasing opinion similarity over time. Opinion dynamics models have been used to explain how echo chambers occur through agents updating their opinions. However, social network users also exchange beliefs supporting their opinions. Here, we aim at identifying the effect of propagating beliefs together with opinions on the formation of echo chambers. For that purpose, we complement an existing opinion dynamics model with classical belief merge operations. Beliefs and opinions are also maintained coherent guided by values that agents share. We introduce measures, applying to either beliefs and opinions, to identify echo chambers based on the three properties. This model is used to simulate opinion and belief propagation with varying initial conditions and agent tolerance for different opinions/beliefs. Results confirm the occurrence of echo chambers observed in previous opinion dynamics studies in a different setting and with a stricter measure. They also demonstrate the occurrence of echo chambers with belief propagation. Finally, they show that connecting opinions to beliefs and maintaining their coherence increases the number of belief echo chambers, but that they involve a reduced number of agents.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 283,
+        "completion_tokens": 7,
+        "total_tokens": 290,
+        "cost": 6.535e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483637-khoJFQ0rCQej2Trm4gpi",
+      "hash": "11fb04740a016addb71926de5a9162934d872f06d3619dfffa3afcffeb02c62a"
+    },
+    {
+      "custom_id": "2611.25619v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.450581Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Learned models for radio access networks (RANs) are often developed using simulation, yet their predictions can shift when exposed to physical propagation conditions, protocol behavior, and equipment implementations. This paper presents a cyber-physical recursive self-improvement (RSI) framework for AI-RAN that connects a task-oriented student model, an experiment-planning coach agent, a calibratable virtual environment, and a physical host agent. Physical measurements are organized as evidence for both model adaptation and subsequent experiment planning. We examine an implementation of the physical-feedback pathway using ping-pong handover as a case study. The system completes 12 physical executions organized into six baseline--candidate pairs, updates the student from measured outcomes, and evaluates the revised model on reserved physical configurations. In the observed short-window tests, increasing the time-to-trigger from 320 to 1280\\,ms changes the ping-pong count from three to zero. The updated student achieves a grouped-validation mean absolute error (MAE) of 2.673 round trips/min, while a common three-configuration physical evaluation yields MAEs of 1.240 and 1.601 round trips/min for the pre-feedback and post-feedback models, respectively. These results characterize both the operational feedback loop and the parameter-dependent generalization behavior revealed by new physical experiments.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 287,
+        "completion_tokens": 7,
+        "total_tokens": 294,
+        "cost": 6.615e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483637-Yg1hbp8rBFusnaMcChvq",
+      "hash": "2980b7572f00cf1851619916a8fdcc6b8907a8a8ee4d61d2fd906532a75496d7"
+    },
+    {
+      "custom_id": "2611.26332v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.325641Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Laya is a small neural network that reads a text, a question and K written options, and returns one probability per option in a single pass. We ask how its accuracy falls as K grows from 2 to 35 and whether that can be predicted. We score nested option sets (every K-option question contains the smaller ones) on four question pools, for the released model (Base) and our fine-tune (FT), and score every item against each single rival. FT trained on one 12-option topic question (in-family); a 12-option HR (department-routing) question is out-of-family. Logit accuracy (the log of correct over incorrect answers) is linear in log(K-1) with slope 0.68 to 0.88. Fitted on K up to 6, the law predicts K=7 to 12 within 0.6 points and K up to 24 within 1.2 (a log-linear rule: 1.6 and 6.7). Taking the slope from the topic question and measuring only two-option accuracy on HR predicts its other K within 0.3 points (FT) and 0.7 (Base). On a 35-label pool of five schemas the law fails (5 to 11 points). Independence of irrelevant alternatives is rejected: the gold-versus-rival log-odds shifts by +0.24 to +2.07 nats per doubling of K, yet pairwise answers reproduce K-way accuracy within 4.7 points. Order averaging (averaging over several orderings of the options), shortlists, a temperature law and calibrated prediction sets did not transfer (FT's 90% sets cover 84% on HR). 2 of 10 predictions made in advance held. Caveats: one model family and LLM-labelled synthetic text.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 402,
+        "completion_tokens": 7,
+        "total_tokens": 409,
+        "cost": 8.915e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483637-nOkbqYivf2ro6dBQo643",
+      "hash": "9182b9a30ac6954a99be0cb2023b705106575bca52ed1675c5d15da8f4dd498d"
+    },
+    {
+      "custom_id": "2611.25841v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.425285Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: AI systems can harm people, yet the AI actors that provide or deploy them are rarely obliged to disclose these risks. US securities regulation is an exception. Companies registered with the Securities and Exchange Commission (SEC) must disclose their material risks, including those of their AI systems, in filings that carry liability for misstatement. Materiality, however, is defined by what a reasonable investor would consider important, so harms to third parties enter disclosure only insofar as they become financial risks for the company. We test whether AI harms do so by matching 9,001 AI incidents to 18,229 SEC filings of 328 AI actors by risk type. Of the 1,901 incidents with filings before and after them, half belong to a risk type that the AI actor never disclosed, and this share varies with the kind of harm. Filings disclose the risk types of 67\\% of system failures but only 2\\% of social system harms, and AI actors themselves report fewer than 2\\% of incidents. Securities disclosure thus records the risks that AI actors face rather than the harms that people subject to AI bear. Public authorities that hold AI actors accountable for such harms could make them financially material. We release DISC, the Disclosure--Incident Securities Corpus, to support this work.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 284,
+        "completion_tokens": 7,
+        "total_tokens": 291,
+        "cost": 6.555e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483637-QFUd1i1PoZLeSmrop3gn",
+      "hash": "1ff27d0534b43a61a3743e2e53e35089ba9ef16b19675eb01f632fb516aefdf8"
+    },
+    {
+      "custom_id": "2611.25855v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.232435Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Personalized LLM agents must act on a user's current preferences, which change across interactions and are rarely stated in full. Existing memory systems store and retrieve content from the interaction history and leave the agent to work out which preferences still hold and where they apply. Such content does not indicate whether a preference is still current or where it applies, so agents often act on outdated or misapplied preferences. We instead treat memory as the assistant's belief about the user. Following Bourdieu's account of habitus as durable but revisable dispositions, we model the user as a latent preference state that every interaction, including the current request, both reveals and updates. The belief summarizes what the history supports about this state, and memory consists of the individual beliefs that bear on the agent's current decision, each with its evidence, scope, and status. We implement this view in HabitusMem, a trained writer that states these beliefs as text records for a frozen agent. Across two agent families, HabitusMem achieves the best results among memory systems on both PersonaMem-v2 and VitaBench 2.0. Controlled analyses show that learned request conditioning drives the answering gain, while auxiliary training tasks improve tool use.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 266,
+        "completion_tokens": 7,
+        "total_tokens": 273,
+        "cost": 6.195e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483637-TzLQya3sMhnFOVQW1ppf",
+      "hash": "b25add9062f2af4c5e3eb907f252c17060bb57c73a64cb2213e4965bd6d8e9a4"
+    },
+    {
+      "custom_id": "2611.26029v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.671434Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Accurate item probabilities can produce inaccurate group-level decisions. A system may score each item separately, yet act on whether enough hidden items succeed: show a slate, defer a panel decision, or inspect a batch. When items share an uncertain latent state, independent marginalization preserves means but removes dependence from the aggregate posterior. We call this error the serialization tax. For binary items sharing one success rate, classical convex-order comparisons give a more dispersed exact count law than any independent completion with the same total mean. We quantify variance and total-variation gaps, derive threshold separation under margin conditions, and connect posterior approximation to decision regret. Separate results cover non-binary outcomes, heterogeneous items, and sufficient posterior resolution. TaxScore identifies large hidden blocks with unresolved uncertainty near a decision boundary for routing to richer posterior heads. On pre-specified, hidden-target-free MovieLens 1M/10M audits, existing shared-latent heads improve high-score negative log-likelihood (NLL)/utility from 0.673/0.696 to 0.629/0.723 and from 0.670/0.691 to 0.639/0.715. Routing gives 0.006--0.012 full-population utility gains, with matched controls identifying their sources. Our code is available at https://github.com/SiminChang/Serialization-Tax-in-Shared-Latent-Exchangeable-Decisions.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 310,
+        "completion_tokens": 7,
+        "total_tokens": 317,
+        "cost": 7.075e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-0m240vwdNUqwifcNqeIA",
+      "hash": "6a5eecead1b1f7c6b03bb338fa3e94644ec5bd64dd704101b9d21304c5bbc517"
+    },
+    {
+      "custom_id": "2611.25895v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.796521Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Diffusion language models typically use a fixed denoising schedule across workloads. We show that the cheapest schedule that preserves quality depends on the task, model, and sampler. We propose Task-Calibrated Denoising Allocation (TCDA), a deployment rule with an explicit error guarantee. Given candidate samplers, paired calibration data, a utility tolerance, and guardrails against degeneration, TCDA uses simultaneous one-sided bootstrap bounds to certify which candidates meet both the utility and guardrail criteria. It deploys the cheapest certified candidate or falls back to the full schedule. The probability of deploying an infeasible schedule is asymptotically at most alpha. Candidates include early prefix decoding, state-reusing continuation, reduced time grids, and confidence-threshold decoding. Across seven datasets and two model families, TCDA certifies reductions in denoiser evaluations by factors of 3.4 on XSum and 2.0 on WMT14 for ELF-B; 8.0 on WMT14 and 4.1 on GSM8K for LLaDA-8B; and 1.33 on OpenWebText for both ELF-M and ELF-L. A validation protocol fixed before generation confirmed every selection on fresh seeds. Across 500 calibration splits, false certification remained below 2% in every setting at a nominal level of 5%. Certified schedules vary across tasks and model scales. Trajectory measurements suggest that when decoded tokens commit is more informative for schedule selection than the remaining latent discretization error. We also find that the ELF reference sampler draws its time grid at random, so reproducible schedule comparisons for unconditional generation require fixing the grid.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 356,
+        "completion_tokens": 7,
+        "total_tokens": 363,
+        "cost": 7.995e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-JtzdbKYwgct9rmufSVMO",
+      "hash": "57237ae78dd84ce1642228a3b9d1ffa072b9a1c43ad90b6bc218110fa58e24a6"
+    },
+    {
+      "custom_id": "2611.26109v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.805769Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Active urban sensing orchestrates a mobile sensor fleet to proactively inspect a dynamic road network and gather critical information for system management. This problem simultaneously requires understanding the complex spatio-temporal evolution and making decisions with partial observations. In this work, we focus on active sensing in a large-scale urban road network with utilities grounded in dynamic traffic states, while prior work has rarely considered these factors jointly. We propose \\emph{SenseAlign}, a Reinforcement Learning-based (RL) framework that learns decision-aligned predictive representations for coordinating an urban sensing drone fleet. SenseAlign first trains a privileged teacher agent that exploits future ground-truth traffic for optimal sensing choices. The student agent has an auxiliary branch that learns to predict future traffic with partial observations, in addition to the RL-trained actor and critic branches. During student learning, our framework matches the action distributions of the teacher under ground-truth and student-predicted future traffic, while keeping the teacher's observations unchanged. Such a design shapes the latent space for decision-making instead of prediction alone. At inference time, the student agent has no overhead as all this learning is done in training. We conduct comprehensive experiments with the real road network of central Barcelona containing 1570 road segments, and demonstrate that our method consistently outperforms the baselines on multiple utility formulations. The codebase will be made publicly available upon paper acceptance.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 299,
+        "completion_tokens": 7,
+        "total_tokens": 306,
+        "cost": 6.855e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-M7Kc60m86fMr6Wo9wRe5",
+      "hash": "1e6bcccd0f83e43e4d93b7e3f9832cd46b4d18acf11016e13cc264227c38f291"
+    },
+    {
+      "custom_id": "2611.26343v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.016849Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Automating experiments does not necessarily advance scientific understanding. Research agents must identify meaningful knowledge gaps, determine what available data can resolve, and assess whether their findings advance existing knowledge. We introduce DeepQuest, a knowledge-gap-driven AI scientist framework for Alzheimer's disease research. DeepQuest transforms unresolved questions from domain reviews into traceable, testable hypotheses and prioritizes them through data feasibility screening and groupwise Elo ranking. It couples iterative experimentation with two-level auditing that separates experimental reliability from knowledge contribution relative to two frozen literature corpora. On OASIS-3, DeepQuest produces 42 feasible hypotheses and outperforms the strongest baselines in 14 of 15 evaluator-dimension comparisons across three language-model reviewers. The full framework achieves an audit-assessed scientific finding rate of 95.24%, outperforming both general-purpose executors and domain-specific research agents. This scientific finding rate remains stable across literature corpora and evaluator model families. Representative findings concern neuropsychiatric symptoms and dementia risk, longitudinal amyloid spatial stability, and neocortical tau-associated clinical impairment, with key associations supported in independent ADNI and AIBL cohorts. These results show how aligning knowledge gaps, data feasibility, and evidence auditing can turn automated research into traceable, evidence-supported scientific discovery. Our source code is available at https://anonymous.4open.science/r/DeepQuest-3066/",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 303,
+        "completion_tokens": 7,
+        "total_tokens": 310,
+        "cost": 6.935e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-leFZdQbqh1qpOsmsJfhG",
+      "hash": "5d8573cc2d63402df2bb5be8e9fd2575722fea37e3b779d85b9e5cf727d2ef28"
+    },
+    {
+      "custom_id": "2611.26342v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:38.938822Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: Large language models increasingly rely on extended reasoning traces, yet the training signals used to shape this behavior remain coarse. Supervised fine-tuning on full trajectories forces the model to imitate an entire demonstration, overconstraining its output distribution, while trajectory-level reinforcement learning provides only weak credit assignment, rewarding or penalizing whole completions without identifying where they succeed or fail. We propose edit-based training, a general framework for learning from a model's own trajectories via localized textual corrections. Given a sampled completion, an editor identifies the first point of failure under a specified criterion and proposes a minimal replacement span. The model is then supervised only on these edited spans. By design, this concentrates supervision where the model's reasoning first breaks down and aims to preserve its existing reasoning patterns elsewhere. The method applies both offline and online, with the latter continually adapting supervision to the model's evolving failure modes. We instantiate this approach on reasoning instruction following with Qwen3-32B on the ReasonIF benchmark. Compared to full-trajectory imitation and trajectory-level reinforcement learning baselines, edit-based training substantially improves compliance with the reasoning instruction while largely preserving the model's skills on untargeted tasks. These results suggest that localized correction is an effective complement to these approaches for shaping how LLMs reason.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 281,
+        "completion_tokens": 7,
+        "total_tokens": 288,
+        "cost": 6.495e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-fw1e170E2vI9FKvYPZJW",
+      "hash": "6f4ced9254435c44f045bc6f580f19772a9520304026461a046b9036d05ebba3"
+    },
+    {
+      "custom_id": "2611.25364v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.188974Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We prove dynamical edge universality for three families of interacting particle systems for every $\u03b2>0$: $\u03b2$-Dyson Brownian motion with an analytic potential, weighted $\u03b2$-corners processes, and a class of discrete-time Markov chains. Our results apply to general non-equilibrium initial data and show that the Airy$_\u03b2$ line ensemble emerges at positive times whenever the limiting density has a regular square-root edge. More precisely, after centering at the moving deterministic edge and rescaling space and time on the $n^{-2/3}$ and $n^{-1/3}$ scales, respectively, the trajectories of the top $k$ particles converge jointly in distribution to the top $k$ curves of the Airy$_\u03b2$ line ensemble, for every fixed $k$, in the topology of uniform convergence on compact time intervals. The proof combines dynamical loop equations with characteristic-flow estimates to establish local laws near the moving edge and upper bounds on the extremal particle. We then identify the stochastic evolution of every subsequential limit of the rescaled Stieltjes transform and establish convergence through the pole-evolution characterization of the Airy$_\u03b2$ line ensemble.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 267,
+        "completion_tokens": 6,
+        "total_tokens": 273,
+        "cost": 6.09e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-1AG4noTNomTTvPGoSzjS",
+      "hash": "a339fda08b78e497e6ba1cb0f042e12c7dba0d4976ade2e652d9a65c25ac7d5c"
+    },
+    {
+      "custom_id": "2611.20345v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.307693Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We obtain the M\u00e9zard-Parisi formula for the antiferromagnetic Potts model on random uniform hypergraphs, including the Erd\u0151s-R\u00e9nyi graph. The upper bound in the graph case was proved by Contucci, Dommers, Giardin\u00e0, and Starr, whose interpolation extends to uniform hypergraphs. Here we prove the matching lower bound for a general class of diluted models with finite spin alphabets. The proof follows closely the corresponding argument for diluted Ising models, so we outline only the adjustments needed for several colors.",
+      "output": "cs.AI",
+      "usage": {
+        "prompt_tokens": 134,
+        "completion_tokens": 7,
+        "total_tokens": 141,
+        "cost": 3.555e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-TFtHuqrmVmCLolz5YcXQ",
+      "hash": "9019935ed117fb3a0d8e96d43156f0dd0049b7ac29dc9318e02f2c2d02fb7644"
+    },
+    {
+      "custom_id": "2611.25820v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.256526Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We estimate the probability that a vector of U-statistics lies within $C/n$ of a target in the range of typical fluctuations. For sufficiently large $C$, we prove a lower bound of the typical Gaussian order under finite variance, and a matching upper bound for bounded kernels. We show that under finite variance alone, stronger concentration may occur, and find the best possible asymptotic upper bound. Our proof is algorithmic, estimating probabilities by counting successful modifications produced by a random algorithm. We apply this result to settle a question of Beniamini, Lavee and Linial (2025), who asked if there exist permutations with $k$-order sub-pattern counts at most $O(n^{k-1})$ away from one another for $k>4$. We prove not only existence, but enumerate these permutations up to a constant factor, showing that there are $\u0398(n!n^{-(k-1)^2/2})$ such permutations of size $n$.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 226,
+        "completion_tokens": 6,
+        "total_tokens": 232,
+        "cost": 5.27e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-O1oXUgkeO2gLtIHDr4gV",
+      "hash": "50dea6d5e04f06209649e421c2ecfa5c0e58e79be41bd4f2289548d4f394b630"
+    },
+    {
+      "custom_id": "2611.26570v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.469871Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: The completely packed $O(1)$ loop model can be viewed as an interface representation of critical bond percolation on the square lattice. We consider submatching events, which prescribe how these interfaces pair finitely many consecutive boundary points. Romik's rationality conjectures predict that the probabilities of these events on the semi-infinite cylinder are given by specific rational functions, which even become dyadic rationals in the half-plane limit. We derive explicit Pfaffian formulae for the probability of $k$ nested arches on the semi-infinite cylinder of circumference $2N$, valid for $k<N$. We deduce that these probabilities are rational functions of $N$ and, by taking the limit $N\\to\\infty$, that the corresponding half-plane probabilities remain rational. This establishes key aspects of Romik's conjectures. Our proof uses identities of Fonseca and Zinn-Justin, derived through the qKZ formalism, which express these probabilities as ratios of enumeration numbers for totally symmetric self-complementary plane partitions (TSSCPPs). These plane partitions admit a dimer representation, allowing us to apply Kasteleyn theory. We evaluate the resulting hypergeometric sum using Zeilberger's and Gosper's algorithms and then take the half-plane limit $N\\to\\infty$. Along the way, we derive a somewhat simplified expression for the inverse Kasteleyn matrix entries (encoding correlations in TSSCPPs) of Ayyer and Chhita, which might be of independent interest.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 337,
+        "completion_tokens": 6,
+        "total_tokens": 343,
+        "cost": 7.49e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483638-8LWD0N21Fyq4wHXo9yuy",
+      "hash": "d9c0b1d12e6a04cf7bb595f1f9ec2a8e3e3eaba0cc64cc8305f1f46e27207495"
+    },
+    {
+      "custom_id": "2611.24132v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.472512Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: In this article we establish a weak large deviation principle for the empirical measures of the elephant random walk on $\\mathbb{Z}^d$, for every reinforcement parameter $p \\in (0,1)$. We identify a qualitative change in the behaviour of the associated rate function between dimension $d=1$ and dimensions $d \\geq 2$. In dimension $d=1$, the rate function coincides with the Donsker--Varadhan rate function of the simple symmetric random walk and is independent of the reinforcement parameter $p$. By contrast, in every dimension $d\\geq 2$, the rate function differs from that of the simple random walk as soon as $p\\neq 1/(2d)$. Finally, we prove that for all $d \\geq 2$ the rate function is convex if and only if $p \\leq 1/(2d)$. This allows us to identify a critical point in the large-deviation behaviour of the model which occurs strictly before the standard diffusive-to-superdiffusive crossover.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 243,
+        "completion_tokens": 6,
+        "total_tokens": 249,
+        "cost": 5.61e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-DiaDpnrbpenuNcQgyo7i",
+      "hash": "c930a0d3bde01bc75df55ef48573f7bf1671ee3fc254d75a0caed1e141ef1c6c"
+    },
+    {
+      "custom_id": "2611.24729v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.661316Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: This paper develops large deviation principles for component counts in dense random geometric graphs. We consider a homogeneous Poisson point process on the flat \\(d\\)-dimensional torus and study the number of isolated components of fixed order \\(k\\) at connection radii above the connectivity scale. Two types of large deviation behaviour are investigated. First, we prove a Donsker--Varadhan large deviation principle in the regime where the expected number of such components tends to infinity. Second, we study the opposite extreme regime, where this expectation tends to zero, and establish fixed order tail measure limits for the associated \\(k\\)-component isolation-volume point process. As a consequence, we obtain functional large deviations for the moving threshold component count process.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 173,
+        "completion_tokens": 6,
+        "total_tokens": 179,
+        "cost": 4.21e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-peRz5ruvX1al9zzsUmad",
+      "hash": "d3edef63b3422f7d4b756383b13187817dc2edf4a11411364a2cc190d464b080"
+    },
+    {
+      "custom_id": "2611.20224v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.885469Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We consider a system of Stochastic Differential Equations with two time scales, so called slow-fast system of SDEs. As customary when studying slow-fast dynamics, we seek a coarse grained description of the system, obtained, in the limit of scale separation, by 'averaging out' the fast component of the dynamics (so-called averaging limit). We study slow-fast systems where the fast variable is described by a process which is non-linear in the sense of McKean i.e. by an SDE whose coefficients depend on the law of the process itself, while the slow variable is a linear SDE (linear in the sense of McKean). We show that, when the fast variable is a McKean-Vlasov process and, additionally, the coefficients of the SDE depend on the position of the slow process, the limit of scale separation is not provided by the usual ansatz which one would expect by applying classical averaging paradigms. We identify the limit and provide complete proof.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 228,
+        "completion_tokens": 6,
+        "total_tokens": 234,
+        "cost": 5.31e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-8DzqPcZhmkXkTLZpRKjE",
+      "hash": "d2021a29d71bd66e069e346952eb795141647cdce5eee3ba96c506014cb69e27"
+    },
+    {
+      "custom_id": "2611.24348v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.729349Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We prove a complete monotonicity (CM) theorem for ratios of Laplace transforms: if the denominator function is logarithmically convex and the quotient of the two functions is monotone, then the corresponding quotient of Laplace transforms (or, in the opposite monotonicity case, its derivative) is CM. As probabilistic consequences, we obtain density-level criteria for self-decomposability (SD) and additive decomposition (AD) of positive distributions, together with a short proof of the classical Steutel theorem concerning infinite divisibility (ID). These criteria reduce problems typically tackled via special function quotients or L\u00e9vy measures to elementary checks on the underlying densities. The main application is to the beta prime distribution and Tricomi's confluent hypergeometric function. In the log-convex range $a\\le1$, we prove new cross-parameter additive decompositions and self-convolution additive factorizations for beta prime laws. Equivalently, we establish the complete monotonicity of several quotients of Tricomi functions, providing partial affirmative solutions to a problem of Ismail and Kelker (SIAM J. Math. Anal., 1979) and to two conjectures of Ferreira and Simon (Trans. Amer. Math. Soc., 2023). We also obtain additive factorizations for generalized inverse Gaussian (GIG) laws, expressed as complete monotonicity of ratios of modified Bessel functions. Further examples, including Whittaker-type and logarithmic beta families, illustrate the scope and limitations of the method.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 338,
+        "completion_tokens": 6,
+        "total_tokens": 344,
+        "cost": 7.51e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-AMNdbh9TIEax8nvShZWC",
+      "hash": "68cb6c1a95d2ad14e26bf697dc309a3b0467f943087bf099ca356838fe660b18"
+    },
+    {
+      "custom_id": "2611.19362v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:40.000545Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We introduce and study a one-dimensional singular birth-death model constructed from It\u00f4's Brownian excursion measure. In this model, particles are born at the origin at infinite rate, evolve as Brownian excursions away from the origin, and are killed upon returning to the origin. Although the number of particles alive at any fixed deterministic time is almost surely finite, we prove that the set of exceptional times at which infinitely many particles are alive is almost surely dense and has Hausdorff dimension $1/2$. We further investigate the spatial structure of the particle system at such exceptional times. In particular, we identify the critical near-origin profile of the infinite particle cloud, which is governed by a scale of order $\\log\\log(1/|x|)^{-1}$ as $x\\downarrow0$. Finally, we establish laws of large numbers and central limit theorems for two natural observables of the system: the $\u03b1$-power sum of the positions of all alive particles and the top particle position.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 231,
+        "completion_tokens": 6,
+        "total_tokens": 237,
+        "cost": 5.37e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-WTzTmYkXdOo1BZiwOfXg",
+      "hash": "9c137f610010634abd38c9ce4fda1bfac19b1f44a01ff64875eff0eff9309e30"
+    },
+    {
+      "custom_id": "2611.23430v1",
+      "hash_version": 2,
+      "timestamp": "2026-12-17T05:00:39.908517Z",
+      "model": "openai/gpt-5.4-nano",
+      "model_params": {
+        "temperature": 0.0
+      },
+      "pdf_mode": null,
+      "prompt": "Classify this abstract as cs.AI or math.PR. Answer with the label only.\n\nAbstract: We study leaf lifetimes in general preferential-attachment trees. First we characterize the existence of evergreen leaves, that is, vertices that remain leaves forever. When no evergreen leaves exist, we establish, for a broad class of attachment functions, a remarkable one-parameter universality: the normalizations and limiting laws for various characteristics of leaf lifetimes depend on the attachment function only through a single numerical parameter. In particular, we obtain a shifted Pareto limit law for individual lifetimes and a joint functional limit theorem for the lifetime and label of the longest-lasting leaf. The limiting two-dimensional process, which we call the beta-decorated Fr\u00e9chet extremal process, admits an elegant representation in terms of the Stoev--Taqqu extremal integral and the sets of optimal choices considered by Molchanov and Strokorb. We also establish a Poisson point-process limit for rescaled leaf lifetimes and corresponding labels, a finiteness criterion for long-lasting leaves, and a functional central limit theorem for their number at the critical threshold.",
+      "output": "math.PR",
+      "usage": {
+        "prompt_tokens": 236,
+        "completion_tokens": 6,
+        "total_tokens": 242,
+        "cost": 5.47e-05
+      },
+      "finish_reason": "stop",
+      "openrouter_id": "gen-1797483639-8llUjZ3e3DTnaUpuQHCg",
+      "hash": "336c0c97b542bb03564c9053904639c23ca94e0abf4c2e51fc6165f9c7bc4d64"
+    }
+  ],
+  "failed_items": [],
+  "batch_hash": "1d7a05b65697a15c6a4a963ca96bb14dccb8702b74345a54c0d884f8ff9dbaa0"
+}

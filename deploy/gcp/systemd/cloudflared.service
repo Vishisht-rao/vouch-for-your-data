@@ -1,0 +1,16 @@
+# Template — placeholders filled in by deploy/gcp/install-services.sh.
+# Runs as your user so it reads the tunnel credentials in ~/.cloudflared/.
+[Unit]
+Description=Cloudflare Tunnel (provenance)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+ExecStart=__CLOUDFLARED__ tunnel --no-autoupdate --config __REPO__/deploy/gcp/cloudflared/config.yml run provenance
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

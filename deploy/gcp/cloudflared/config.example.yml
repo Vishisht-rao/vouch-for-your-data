@@ -1,0 +1,22 @@
+# Cloudflare named-tunnel config for the provenance apps.
+#
+# Copy this file to  config.yml  (same directory), then fill in the two <...> values
+# and your domain. config.yml is gitignored — it stays on the VM and is never committed.
+#
+# Get the UUID + credentials file by running these ONCE (see deploy/gcp/README.md, step 5):
+#   cloudflared tunnel login
+#   cloudflared tunnel create provenance
+#   cloudflared tunnel route dns provenance llm.<domain>            (repeat for every hostname below)
+#
+# The credentials JSON that `create` writes stays in ~/.cloudflared/ and is never committed.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /home/<you>/.cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: llm.<domain>
+    service: http://localhost:8000
+  - hostname: qualtrics.<domain>
+    service: http://localhost:8056
+  # Required catch-all: any other hostname returns 404.
+  - service: http_status:404

@@ -1,0 +1,17 @@
+# Template — placeholders filled in by deploy/gcp/install-services.sh.
+# One collection run: save every unread Qualtrics response in the logging inbox, for
+# every survey. Started every few minutes by provenance-qualtrics-collect.timer, because
+# Qualtrics only keeps each response's report link working for a while.
+# Logs: journalctl -u provenance-qualtrics-collect
+[Unit]
+Description=Collect Qualtrics responses from the logging inbox
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__/survey_witness
+Environment=PROVENANCE_QUALTRICS_DATA=__QDATA__
+Environment=PROVENANCE_GMAIL_TOKEN=__GMAIL_TOKEN__
+ExecStart=__VENV__/bin/python pipeline.py collect

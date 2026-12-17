@@ -1,0 +1,2475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Provenance Logger</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      color: #222;
+      padding: 2rem 1rem;
+    }
+
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    header { text-align: center; }
+    header h1 { font-size: 1.8rem; font-weight: 700; }
+    header p { margin-top: 0.4rem; color: #555; font-size: 0.95rem; }
+
+    /* Top-level tabs */
+    .tabs {
+      display: flex;
+      gap: 0.25rem;
+      border-bottom: 1px solid #ddd;
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 0.6rem 1.1rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #777;
+      cursor: pointer;
+      margin-bottom: -1px;
+    }
+    .tab-btn:hover { color: #4a7cdc; }
+    .tab-btn.active { color: #4a7cdc; border-bottom-color: #4a7cdc; }
+
+    .tab-panel { display: none; }
+    .tab-panel.active {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 1.5rem;
+    }
+
+    .card h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #444;
+      margin-bottom: 1rem;
+    }
+
+    label {
+      display: block;
+      font-size: 0.9rem;
+      font-weight: 500;
+      margin-bottom: 0.3rem;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="email"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 0.55rem 0.75rem;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      font-size: 0.95rem;
+      font-family: inherit;
+      background: #fafafa;
+      transition: border-color 0.15s;
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    input[type="email"]:focus,
+    input[type="number"]:focus,
+    select:focus,
+    textarea:focus {
+      outline: none;
+      border-color: #4a7cdc;
+      background: #fff;
+    }
+
+    .hint {
+      font-size: 0.78rem;
+      color: #777;
+      margin-top: 0.35rem;
+    }
+
+    .field { margin-bottom: 1rem; }
+    .field:last-child { margin-bottom: 0; }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .field-row .field { margin-bottom: 0; }
+
+    textarea { resize: vertical; }
+
+    button {
+      display: inline-block;
+      padding: 0.6rem 1.4rem;
+      border: none;
+      border-radius: 5px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary  { background: #4a7cdc; color: #fff; margin-top: 0.75rem; }
+    .btn-primary:hover:not(:disabled)  { background: #3a6bc8; }
+    .btn-secondary { background: #eee; color: #333; }
+    .btn-secondary:hover:not(:disabled) { background: #e0e0e0; }
+    .btn-success  { background: #27ae60; color: #fff; }
+    .btn-success:hover:not(:disabled)  { background: #219a52; }
+    .btn-danger   { background: #e74c3c; color: #fff; }
+    .btn-danger:hover:not(:disabled)   { background: #c0392b; }
+
+    /* File upload */
+    .upload-zone {
+      border: 2px dashed #ccc;
+      border-radius: 6px;
+      padding: 1rem;
+      text-align: center;
+      color: #888;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      margin-top: 0.75rem;
+    }
+    .upload-zone.drag-over { border-color: #4a7cdc; background: #eef4ff; color: #2a5aaa; }
+    .upload-zone p { pointer-events: none; }
+
+    .file-pills { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
+
+    .pill {
+      display: flex; align-items: center; gap: 0.4rem;
+      background: #eef4ff; border: 1px solid #b3d0ff; border-radius: 20px;
+      padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #2a5aaa;
+    }
+    .pill-remove { cursor: pointer; font-size: 1rem; line-height: 1; color: #5a8ae0; background: none; border: none; padding: 0; font-weight: 700; }
+    .pill-remove:hover { color: #c0392b; }
+
+    /* Radio group */
+    .radio-row { display: flex; flex-wrap: wrap; gap: 1.25rem; }
+    .radio-row label { display: flex; align-items: center; gap: 0.4rem; font-weight: 500; margin-bottom: 0; cursor: pointer; }
+    .radio-row input { width: auto; }
+
+    /* Status banner. #status belongs to the New Request tab; the Merge tab needs its
+       own, because #status is inside tab-new and is hidden whenever another tab is up. */
+    #status, #mergeStatus {
+      display: none;
+      font-size: 0.9rem;
+      padding: 0.6rem 0.9rem;
+      border-radius: 5px;
+    }
+    #status.loading, #mergeStatus.loading { display: block; background: #eef4ff; color: #2a5aaa; border: 1px solid #b3d0ff; }
+    #status.error,   #mergeStatus.error   { display: block; background: #fff0f0; color: #c0392b; border: 1px solid #f0b3b3; }
+    #mergeStatus.success { display: block; background: #eafaf1; color: #1d7a45; border: 1px solid #a8e6c3; }
+    #authStatus { display: none; margin-top: 1rem; padding: 0.75rem 1rem; border-radius: 6px; font-size: 0.9rem; }
+    #authStatus.info  { display: block; background: #eef4ff; color: #2a5aaa; border: 1px solid #b3d0ff; }
+    #authStatus.error { display: block; background: #fff0f0; color: #c0392b; border: 1px solid #f0b3b3; }
+    /* Animated spinner shown inside #status during a loading state */
+    .spinner {
+      display: inline-block;
+      width: 0.9em; height: 0.9em;
+      margin-right: 0.5em;
+      vertical-align: -0.1em;
+      border: 2px solid #b3d0ff;
+      border-top-color: #2a5aaa;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Request ID banner (shown after submit, while polling) */
+    #jobBanner {
+      display: none;
+      background: #fffbe6;
+      border: 1px solid #f0d060;
+      border-radius: 6px;
+      padding: 0.9rem 1rem;
+      font-size: 0.88rem;
+      color: #555;
+    }
+    #jobBanner strong { color: #333; }
+    .job-id-row {
+      display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0 0.25rem;
+      flex-wrap: wrap;
+    }
+    .job-id-value {
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.85rem;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      padding: 0.2rem 0.5rem;
+      word-break: break-all;
+    }
+
+    /* Output panel */
+    #outputPanel { display: none; }
+
+    #responseBox {
+      width: 100%;
+      padding: 0.75rem;
+      border: 1px solid #ddd;
+      border-radius: 5px;
+      background: #fafafa;
+      font-size: 0.92rem;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      min-height: 80px;
+      /* A long answer is collapsed so the Provenance Record below stays reachable
+         without scrolling past it. #responseToggle lifts the cap. */
+      max-height: 22rem;
+      overflow: hidden;
+    }
+    #responseBox.expanded { max-height: none; }
+
+    #responseWrap { position: relative; }
+    /* Sits over the bottom of a collapsed box so it reads as cut off, not as finished. */
+    #responseFade {
+      display: none;
+      position: absolute;
+      left: 1px; right: 1px; bottom: 1px;
+      height: 3.5rem;
+      border-radius: 0 0 5px 5px;
+      background: linear-gradient(to bottom, rgba(250,250,250,0), #fafafa);
+      pointer-events: none;
+    }
+    #responseToggleRow {
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      margin-top: 0.5rem;
+    }
+    #responseToggleRow .hint { margin-top: 0; }
+
+    .provenance-grid {
+      margin-top: 1rem;
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 0.4rem 0.75rem;
+      font-size: 0.88rem;
+    }
+    .provenance-grid .key { color: #555; font-weight: 500; }
+    .provenance-grid .val { word-break: break-all; }
+    .mono { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.82rem; }
+
+
+    .download-row { display: flex; gap: 0.75rem; margin-top: 1rem; flex-wrap: wrap; }
+
+    /* Batch items */
+    #batchItems {
+      margin-top: 1rem;
+      max-height: 480px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .log-entry {
+      border: 1px solid #e0e0e0; border-radius: 6px; padding: 0.75rem 1rem;
+      font-size: 0.85rem; background: #fafafa;
+    }
+    .log-entry-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem; }
+    .log-entry-meta { color: #444; line-height: 1.5; }
+    .log-entry-meta strong { color: #222; }
+    .log-entry-prompt { color: #555; margin: 0.3rem 0; font-style: italic; white-space: pre-wrap; }
+    .log-entry-hash { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.3rem; }
+    .hash-label { color: #777; font-size: 0.8rem; }
+    .copy-btn { padding: 0.2rem 0.6rem; font-size: 0.75rem; font-weight: 500; background: #eee; color: #333; border-radius: 4px; }
+    .copy-btn:hover { background: #ddd; }
+    .empty-log { color: #888; font-size: 0.9rem; font-style: italic; }
+    .usage-badge { display: inline-block; font-size: 0.75rem; color: #666; background: #f0f0f0; border-radius: 4px; padding: 0.1rem 0.4rem; margin-left: 0.4rem; }
+    .status-tag { font-weight: 600; font-size: 0.8rem; }
+    .status-done   { color: #27ae60; }
+    .status-failed { color: #c0392b; }
+    .status-pending, .status-running { color: #888; }
+
+    /* Resume job card */
+    #resumeResult, #myJobsStatus {
+      margin-top: 0.75rem;
+      padding: 0.75rem;
+      border-radius: 5px;
+      font-size: 0.88rem;
+      display: none;
+    }
+    #resumeResult.pending, #myJobsStatus.pending { background: #eef4ff; color: #2a5aaa; border: 1px solid #b3d0ff; }
+    #resumeResult.done,    #myJobsStatus.done    { background: #f0fff4; color: #27ae60; border: 1px solid #a8e6c0; }
+    #resumeResult.error,   #myJobsStatus.error   { background: #fff0f0; color: #c0392b; border: 1px solid #f0b3b3; }
+    /* One row per source inside a merged record */
+    .merged-src {
+      padding: 0.5rem 0.75rem; border: 1px solid #e3e3e3; border-radius: 6px;
+      margin-bottom: 0.4rem; background: #fff; font-size: 0.88rem; color: #333;
+    }
+    .merged-src .muted { color: #777; }
+
+    .info-box {
+      background: #fafafa;
+      border: 1px solid #e0e0e0;
+      border-radius: 6px;
+      padding: 0.75rem 1rem;
+      font-size: 0.85rem;
+      color: #555;
+      line-height: 1.6;
+      margin-bottom: 1rem;
+    }
+    .info-box strong { color: #333; }
+    .info-box code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.82rem; background: #eee; padding: 0.05rem 0.3rem; border-radius: 3px; }
+    .info-box pre {
+      margin-top: 0.5rem; background: #2d2d2d; color: #eee; padding: 0.6rem 0.8rem;
+      border-radius: 5px; font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.78rem; overflow-x: auto; white-space: pre; line-height: 1.5;
+    }
+    /* Until someone is signed in, only the sign-in card shows. */
+    body.signed-out .tabs, body.signed-out .tab-panel, body.signed-out #outputPanel,
+    body.signed-out #batchResultsPanel, body.signed-out #mergedJobPanel,
+    body.signed-out #signedInLine { display: none !important; }
+    body:not(.signed-out) #authCard { display: none; }
+    #signedInLine { margin-top: 0.4rem; font-size: 0.9rem; color: #555; }
+    #signedInLine a { color: #4a7cdc; text-decoration: none; margin-left: 0.4rem; }
+    .auth-links { margin-top: 0.8rem; font-size: 0.9rem; }
+    .auth-links a { color: #4a7cdc; text-decoration: none; margin-right: 1rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <!-- 1. HEADER -->
+  <header>
+    <h1>LLM Provenance Logger</h1>
+    <p>Logs and signs every LLM call you make, so the results can be verified later.
+      <a href="https://tutorial.data-provenance.net/?p=researcher.llm.web" target="_blank" rel="noopener noreferrer"
+         style="margin-left:0.5rem;color:#4a7cdc;font-size:0.9rem;text-decoration:none;white-space:nowrap;">Open the tutorial ↗</a>
+      <a href="https://verify.data-provenance.net" target="_blank" rel="noopener noreferrer"
+         style="margin-left:0.75rem;color:#4a7cdc;font-size:0.9rem;text-decoration:none;white-space:nowrap;">Verify a record ↗</a>
+    </p>
+    <p id="signedInLine">Signed in as <strong id="signedInAs"></strong><a id="signOutLink" href="#">Sign out</a></p>
+  </header>
+
+  <!-- SIGN IN. Shown until someone is signed in. A Researcher ID that doesn't exist yet
+       can be created here, and a forgotten password reset with an emailed code. -->
+  <div class="card" id="authCard">
+    <h2 id="authTitle">Sign In</h2>
+    <div class="info-box" id="authIntro">
+      Sign in with your Researcher ID and password. If your Researcher ID is new, you can
+      create it here. Your runs are only ever visible to you.
+    </div>
+    <div class="field">
+      <label for="authId">Researcher ID</label>
+      <input type="text" id="authId" placeholder="e.g. alice_123" autocomplete="username" />
+    </div>
+    <div class="field" id="authPasswordField">
+      <label for="authPassword" id="authPasswordLabel">Password</label>
+      <input type="password" id="authPassword" autocomplete="current-password" />
+    </div>
+    <div id="authNewFields" style="display:none;">
+      <div class="field">
+        <label for="authPassword2">Type the password again</label>
+        <input type="password" id="authPassword2" autocomplete="new-password" />
+      </div>
+      <div class="field">
+        <label for="authEmail">Recovery email</label>
+        <input type="email" id="authEmail" placeholder="you@university.edu" autocomplete="email" />
+        <p class="hint">If you ever forget your password, a code to reset it is sent here. We'll email a code now to make sure the address is right.</p>
+      </div>
+    </div>
+    <div class="field" id="authCodeField" style="display:none;">
+      <label for="authCode">Code from the email</label>
+      <input type="text" id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits" />
+    </div>
+    <button class="btn-primary" id="authBtn">Sign In</button>
+    <div class="auth-links">
+      <a id="authForgotLink">Forgot password?</a>
+      <a id="authBackLink" style="display:none;">Back to sign in</a>
+    </div>
+    <div id="authStatus"></div>
+  </div>
+
+  <!-- TAB BAR -->
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="new">New Request</button>
+    <button class="tab-btn" data-tab="check">Check a Job</button>
+    <button class="tab-btn" data-tab="myjobs">My Jobs</button>
+    <button class="tab-btn" data-tab="merge">Merge Signatures</button>
+  </div>
+
+  <!-- ===== TAB: NEW REQUEST ===== -->
+  <div class="tab-panel active" id="tab-new">
+
+  <!-- WORKFLOW MODE -->
+  <div class="card">
+    <h2>Workflow Mode</h2>
+    <div class="field">
+      <label for="workflowMode">Choose a workflow</label>
+      <select id="workflowMode">
+        <option value="single" selected>Single Prompt</option>
+        <option value="batch">Batch Processing</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- 2. CONFIGURATION PANEL -->
+  <div class="card">
+    <h2>Configuration</h2>
+
+    <div class="field">
+      <label for="apiKey">OpenRouter API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-or-v1-..." autocomplete="off" />
+      <p class="hint">Your key is used only for this request and is never saved.</p>
+      <p class="hint" style="margin-top:0.35rem;">You may provide a credit limit for this key at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" style="color:#4a7cdc;">openrouter.ai/settings/keys</a> to control spending.</p>
+    </div>
+
+    <div class="field" id="singleModelField">
+      <label for="model">Model &nbsp;<a href="https://openrouter.ai/models" target="_blank" rel="noopener noreferrer" style="font-weight:400;font-size:0.82rem;color:#4a7cdc;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">Browse all OpenRouter models ↗</a></label>
+      <input type="text" id="model"
+        placeholder="e.g. openai/gpt-5.5"
+        list="modelSuggestions" autocomplete="off" spellcheck="false" />
+      <datalist id="modelSuggestions"></datalist>
+      <p class="hint" id="modelHint">Use any <a href="https://openrouter.ai/models" target="_blank" rel="noopener noreferrer" style="color:#4a7cdc;">OpenRouter model ID</a>. In batch mode, this is the default for lines that don't set their own.</p>
+      <!-- Filled by checkModel() when the typed ID is not in OpenRouter's list. -->
+      <div id="modelWarning" style="display:none;"></div>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="temperature">Temperature <span style="font-weight:400;color:#888;">(optional)</span></label>
+        <input type="number" id="temperature" placeholder="(model default)" min="0" max="2" step="0.1" />
+        <p class="hint">Leave blank to let the model use its own default. 0 = deterministic, 2 = most creative.</p>
+      </div>
+      <div class="field">
+        <label for="maxTokens">Max Tokens <span style="font-weight:400;color:#888;">(optional)</span></label>
+        <input type="number" id="maxTokens" placeholder="(model default)" min="1" />
+        <p class="hint">Leave blank to use the model's default</p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="extraParams">Additional parameters (optional)</label>
+      <textarea id="extraParams" rows="2" spellcheck="false"
+        placeholder='{"top_p": 0.9, "seed": 42}'
+        style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.85rem;"></textarea>
+      <p class="hint">Extra
+        <a href="https://openrouter.ai/docs/api-reference/parameters" target="_blank" rel="noopener noreferrer" style="color:#4a7cdc;">OpenRouter parameters</a>,
+        written as JSON, such as <code>top_p</code> or <code>seed</code>. They override the Temperature
+        and Max Tokens above, and they're saved with the record, so verification still covers them.</p>
+    </div>
+  </div>
+
+  <!-- 3. SINGLE INPUT PANEL -->
+  <div class="card" id="singlePanel">
+    <h2>Input</h2>
+
+    <div class="field">
+      <label for="queryName">Query name <span style="font-weight:400;color:#888;">(optional)</span></label>
+      <input type="text" id="queryName" placeholder="e.g. pilot-run-1" autocomplete="off" maxlength="80" />
+    </div>
+
+    <div class="field">
+      <label for="prompt">Prompt / Input</label>
+      <textarea id="prompt" rows="8" placeholder="Enter your prompt here..."></textarea>
+    </div>
+
+    <div class="upload-zone" id="uploadZone" title="Click or drag files here">
+      <p>Drag &amp; drop files here, or <strong>click to attach</strong></p>
+      <p style="margin-top:0.25rem; font-size:0.75rem;">Images, PDFs, and text files (.txt, .md, .csv) all work.</p>
+    </div>
+    <input type="file" id="fileInput" multiple accept="image/*,application/pdf,text/*,.csv,.md,.txt" style="display:none" />
+    <div class="file-pills" id="filePills"></div>
+
+    <div class="field" id="singlePdfField" style="display:none; margin-top:0.9rem;">
+      <label for="singlePdfMode">PDF method</label>
+      <select id="singlePdfMode">
+        <option value="auto" selected>Default, OpenRouter decides (the model's own reader, then Mistral OCR)</option>
+        <option value="native">Native only (the model's own reader)</option>
+        <option value="cloudflare">Cloudflare (free)</option>
+        <option value="mistral">Mistral OCR (paid, $2 per 1000 pages)</option>
+        <option value="text">Local text extraction (free, loses layout)</option>
+      </select>
+      <p class="hint">How your PDF is handed to the model. The default is whatever OpenRouter does on
+        its own. If a PDF comes back unreadable, Mistral OCR handles scanned pages best. Your choice
+        is recorded and signed with the result.</p>
+    </div>
+
+    <button class="btn-primary" id="submitBtn">Submit</button>
+    <button class="btn-secondary" id="clearSingleBtn" style="margin-left:0.5rem;">Clear files</button>
+  </div>
+
+  <!-- BATCH PROCESSING PANEL -->
+  <div class="card" id="batchPanel" style="display:none;">
+    <h2>Batch Processing</h2>
+
+    <div class="info-box">
+      Send many requests at once. They all share a <strong>single signature</strong> that covers every
+      input and output, and they use the model settings from <strong>Configuration</strong> above.
+    </div>
+
+    <div class="field">
+      <label for="batchName">Batch name <span style="font-weight:400;color:#888;">(optional)</span></label>
+      <input type="text" id="batchName" placeholder="e.g. paper-reviews" autocomplete="off" maxlength="80" />
+    </div>
+
+    <div class="field">
+      <label>How do you want to provide your requests?</label>
+      <div class="radio-row">
+        <label><input type="radio" name="batchMode" value="jsonl" checked /> Upload a JSONL file</label>
+        <label><input type="radio" name="batchMode" value="helper" /> Same prompt for every file</label>
+      </div>
+    </div>
+
+    <!-- JSONL sub-panel -->
+    <div id="batchJsonlPanel">
+      <div class="info-box">
+        One JSON object per line. Only <code>prompt</code> is required.
+        <code>custom_id</code>, <code>model</code>, <code>model_params</code>, and
+        <code>files</code> are optional. To attach an uploaded file, list its name under <code>files</code>.
+<pre>{"custom_id":"p1","prompt":"Write a review of this paper.","files":["p1.pdf"]}
+{"custom_id":"p2","prompt":"Write a review of this paper.","files":["p2.pdf"]}
+{"custom_id":"x","prompt":"Summarize.","model":"google/gemini-3.5-flash","model_params":{"temperature":0.2}}</pre>
+      </div>
+      <div class="field">
+        <label>JSONL file</label>
+        <div class="upload-zone" id="jsonlZone">
+          <p>Drag &amp; drop a <strong>.jsonl</strong> file here, or <strong>click to upload</strong></p>
+        </div>
+        <input type="file" id="jsonlInput" accept=".jsonl,.txt" style="display:none" />
+        <div id="jsonlName" class="file-pills"></div>
+      </div>
+    </div>
+
+    <!-- Helper sub-panel -->
+    <div id="batchHelperPanel" style="display:none;">
+      <div class="info-box">
+        Write one prompt and upload your files below. That prompt runs once for each file.
+      </div>
+      <div class="field">
+        <label for="helperPrompt">Shared prompt (applied to every file)</label>
+        <textarea id="helperPrompt" rows="4" placeholder="e.g. Write a review of this paper."></textarea>
+      </div>
+    </div>
+
+    <!-- Files (shared by both modes) -->
+    <div class="field">
+      <label id="batchFilesLabel">Files</label>
+      <p class="hint" id="batchFilesHint">
+        Upload PDFs, images, or text files. In <em>JSONL</em> mode, your lines refer to these by name.
+        In <em>Same prompt</em> mode, each file becomes its own request.
+      </p>
+      <div class="upload-zone" id="batchFilesZone">
+        <p>Drag &amp; drop files here, or <strong>click to upload</strong></p>
+      </div>
+      <input type="file" id="batchFilesInput" multiple accept="image/*,application/pdf,text/*,.csv,.md,.txt" style="display:none" />
+      <div class="file-pills" id="batchFilePills"></div>
+    </div>
+
+    <div class="field" id="batchPdfField" style="display:none;">
+      <label for="batchPdfMode">PDF method</label>
+      <select id="batchPdfMode">
+        <option value="auto" selected>Default, OpenRouter decides (the model's own reader, then Mistral OCR)</option>
+        <option value="native">Native only (the model's own reader)</option>
+        <option value="cloudflare">Cloudflare (free)</option>
+        <option value="mistral">Mistral OCR (paid, $2 per 1000 pages)</option>
+        <option value="text">Local text extraction (free, loses layout)</option>
+      </select>
+      <p class="hint">Applies to every PDF in this batch. Your choice is recorded and signed with
+        each result.</p>
+    </div>
+
+    <div id="batchSummary" class="hint"></div>
+
+    <button class="btn-primary" id="submitBatchBtn">Submit Batch</button>
+  </div>
+
+  <!-- 4. STATUS / LOADING -->
+  <div id="status"></div>
+
+  <!-- 4b. LAST RUN — what you just submitted, and how it ended. Rendered by
+       renderRunSummary() and never auto-hidden, so a failure stays readable. -->
+  <div class="card" id="runSummary" style="display:none;"></div>
+
+  <!-- 5. JOB ID BANNER (shown while polling) -->
+  <div id="jobBanner">
+    <strong>Your request is running in the background.</strong>
+    The result will appear here when it's done.
+    If you close the page, paste your Request ID into the <em>Check a Job</em> tab to retrieve it later.
+    Jobs still in progress are lost if the server restarts.
+    <div class="job-id-row">
+      <span>Request ID:</span>
+      <span class="job-id-value" id="currentJobId"></span>
+      <button class="btn-secondary copy-btn" id="copyJobIdBtn" style="padding:0.2rem 0.6rem;font-size:0.8rem;">Copy</button>
+    </div>
+    <div id="pollStatus" style="font-size:0.82rem; color:#888; margin-top:0.25rem;"></div>
+  </div>
+
+  </div><!-- /tab-new -->
+
+  <!-- ===== TAB: CHECK A JOB ===== -->
+  <div class="tab-panel" id="tab-check">
+
+  <!-- 8. CHECK A JOB BY ID -->
+  <div class="card">
+    <h2>Check a Job</h2>
+    <div class="info-box">
+      Paste a Request ID here to check its status and see the result. You can also look one up by the <em>batch name</em> or <em>query name</em> you chose. Your most recent Request ID is remembered here.
+    </div>
+    <div class="field" style="margin-bottom:0.75rem;">
+      <label for="resumeJobId">Request ID, batch name, or query name</label>
+      <input type="text" id="resumeJobId" placeholder="Paste a Request ID or type a name..." autocomplete="off" />
+    </div>
+    <button class="btn-secondary" id="checkJobBtn">Check Job Status</button>
+    <div id="resumeResult"></div>
+  </div>
+
+  </div><!-- /tab-check -->
+
+  <!-- ===== TAB: MY JOBS ===== -->
+  <div class="tab-panel" id="tab-myjobs">
+
+  <!-- 8b. MY JOBS (by researcher id) -->
+  <div class="card">
+    <h2>My Jobs</h2>
+    <button class="btn-secondary" id="myJobsBtn">List My Jobs</button>
+    <div id="myJobsStatus"></div>
+    <div id="myJobsList" style="margin-top:1rem;"></div>
+  </div>
+
+  </div><!-- /tab-myjobs -->
+
+  <!-- ===== TAB: MERGE SIGNATURES ===== -->
+  <div class="tab-panel" id="tab-merge">
+
+  <div class="card">
+    <h2>Merge Signatures</h2>
+    <div class="info-box">
+      Combine several signed results into one signed record. Single queries, batches, and
+      earlier merges can all be mixed. Every source is checked first, and if any of them
+      fails, nothing is signed.
+    </div>
+
+    <div class="field">
+      <label>Your runs</label>
+      <div style="display:flex;gap:0.6rem;align-items:center;">
+        <button class="btn-secondary" id="mergeListBtn" style="flex:0 0 auto;">List my runs</button>
+      </div>
+      <div id="mergeJobsList" style="margin-top:0.9rem;"></div>
+    </div>
+
+    <details style="margin-top:0.5rem;">
+      <summary style="cursor:pointer;color:#4a7cdc;font-size:0.88rem;">
+        Or upload record and receipt files
+      </summary>
+      <div class="field" style="margin-top:0.75rem;">
+        <p class="hint">
+          Use this for runs this server no longer has. Upload each record together with its
+          receipt. Anything you upload is merged together with the runs you ticked.
+        </p>
+        <div class="upload-zone" id="mergeFilesZone">
+          <p>Drag &amp; drop record and receipt files here, or <strong>click to upload</strong></p>
+        </div>
+        <input type="file" id="mergeFilesInput" multiple accept=".json,application/json" style="display:none" />
+        <div class="file-pills" id="mergeFilePills"></div>
+      </div>
+    </details>
+
+    <div class="field" style="margin-top:1rem;">
+      <label for="mergeName">Merge name (optional)</label>
+      <input type="text" id="mergeName" placeholder="e.g. q3-analysis" autocomplete="off" />
+    </div>
+
+    <div class="download-row">
+      <button class="btn-primary" id="mergeBtn">Merge &amp; Sign</button>
+      <button class="btn-secondary" id="mergeClearBtn">Clear selection and files</button>
+    </div>
+    <div id="mergeStatus" style="margin-top:0.9rem;"></div>
+  </div>
+
+  </div><!-- /tab-merge -->
+
+  <!-- ===== SHARED RESULT REGION (below the tabs; every tab renders here) ===== -->
+
+  <!-- 6. OUTPUT PANEL (single) -->
+  <div class="card" id="outputPanel">
+    <h2>Model Response</h2>
+    <div id="responseWrap">
+      <div id="responseBox"></div>
+      <div id="responseFade"></div>
+    </div>
+    <div id="responseToggleRow">
+      <button type="button" class="btn-secondary" id="responseToggle">Show full response</button>
+      <span class="hint" id="responseMeta"></span>
+    </div>
+
+    <div style="margin-top:1.25rem;">
+      <h2>Provenance Record</h2>
+      <div class="provenance-grid">
+        <span class="key" id="recNameLabel" style="display:none">Query name</span>
+        <span class="val" id="recName" style="display:none"></span>
+        <span class="key">Request ID</span>   <span class="val" id="recId"></span>
+        <span class="key">Timestamp</span>   <span class="val" id="recTs"></span>
+        <span class="key">Model</span>        <span class="val" id="recModel"></span>
+        <span class="key">Tokens</span>       <span class="val" id="recTokens"></span>
+        <span class="key">Cost (USD)</span>   <span class="val" id="recCost"></span>
+        <span class="key">Finish Reason</span><span class="val" id="recFinish"></span>
+        <span class="key">SHA-256 Hash</span> <span class="val mono" id="recHash"></span>
+        <span class="key" id="recSigLabel" style="display:none">Signature</span>
+        <span class="val mono" id="recSig" style="display:none"></span>
+        <span class="key" id="recAttachLabel" style="display:none">Attachments</span>
+        <span class="val" id="recAttach" style="display:none"></span>
+      </div>
+      <div class="download-row">
+        <button class="btn-success" id="downloadRecordBtn">Download Record</button>
+        <button class="btn-secondary" id="downloadReceiptBtn">Download Receipt</button>
+      </div>
+      <p class="hint">
+        Check these two files at the
+        <a href="https://verify.data-provenance.net" target="_blank" rel="noopener noreferrer">verification tool ↗</a>.
+      </p>
+    </div>
+  </div>
+
+  <!-- 6b. BATCH RESULTS PANEL -->
+  <div class="card" id="batchResultsPanel" style="display:none;">
+    <h2 id="batchResultsTitle">Results</h2>
+    <div id="batchProgress" class="info-box" style="margin-bottom:1rem;"></div>
+    <div id="batchFailures" style="display:none;margin-bottom:1rem;"></div>
+    <div id="batchActions" class="download-row" style="margin-top:0;"></div>
+    <div id="batchItems"></div>
+  </div>
+
+  <!-- 6c. MERGED RECORD PANEL (a merge you just made, or one opened from Check a Job or My Jobs) -->
+  <div class="card" id="mergedJobPanel" style="display:none;">
+    <h2>Merged Record</h2>
+    <div class="provenance-grid">
+      <span class="key" id="mjNameLabel" style="display:none">Merge name</span>
+      <span class="val" id="mjName" style="display:none"></span>
+      <span class="key">Request ID</span>   <span class="val mono" id="mjReqId"></span>
+      <span class="key">Merged ID</span>    <span class="val mono" id="mjMergedId"></span>
+      <span class="key">Created</span>      <span class="val" id="mjCreated"></span>
+      <span class="key">Sources</span>      <span class="val" id="mjSources"></span>
+      <span class="key">Requests</span>     <span class="val" id="mjItems"></span>
+      <span class="key">SHA-256 Hash</span> <span class="val mono" id="mjHash"></span>
+      <span class="key" id="mjSigLabel" style="display:none">Signature</span>
+      <span class="val mono" id="mjSig" style="display:none"></span>
+    </div>
+    <h3 style="font-size:0.95rem;margin:1.1rem 0 0.5rem;">What went into it</h3>
+    <div id="mjSourceList"></div>
+    <div class="download-row">
+      <button class="btn-success" id="mjDownloadRecordBtn">Download Record</button>
+      <button class="btn-secondary" id="mjDownloadReceiptBtn">Download Receipt</button>
+    </div>
+    <p class="hint">
+      Check these two files at the
+      <a href="https://verify.data-provenance.net" target="_blank" rel="noopener noreferrer">verification tool ↗</a>.
+    </p>
+  </div>
+
+</div>
+
+<script>
+  // ── Persistence ───────────────────────────────────────────────────────────
+  const stored = k => localStorage.getItem(k) || '';
+
+  const apiKeyEl      = document.getElementById('apiKey');
+  const modelEl       = document.getElementById('model');
+  const temperatureEl = document.getElementById('temperature');
+  const maxTokensEl   = document.getElementById('maxTokens');
+  const extraParamsEl = document.getElementById('extraParams');
+  const promptEl      = document.getElementById('prompt');
+
+  // Parse the "Additional parameters" box: '' -> {}, else a JSON object.
+  // Returns {ok:true, params} or {ok:false, error} (so callers can block submit).
+  function parseExtraParams() {
+    const raw = extraParamsEl.value.trim();
+    if (!raw) return { ok: true, params: {} };
+    let parsed;
+    try { parsed = JSON.parse(raw); }
+    catch (e) { return { ok: false, error: 'Additional parameters must be valid JSON: ' + e.message }; }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Additional parameters must be a JSON object, e.g. {"top_p": 0.9}.' };
+    }
+    return { ok: true, params: parsed };
+  }
+
+  const workflowModeEl   = document.getElementById('workflowMode');
+  const singlePanel      = document.getElementById('singlePanel');
+  const batchPanel       = document.getElementById('batchPanel');
+  const batchResultsPanel = document.getElementById('batchResultsPanel');
+  const outputPanel      = document.getElementById('outputPanel');
+  const mergedJobPanel   = document.getElementById('mergedJobPanel');
+
+  // Only one result is ever on screen: the job you just ran, merged, or opened. Every
+  // renderer goes through here, so an older result can't linger underneath a newer one.
+  // Pass null to clear them all.
+  function showOnlyResult(panel) {
+    for (const p of [outputPanel, batchResultsPanel, mergedJobPanel]) {
+      p.style.display = (p === panel) ? 'block' : 'none';
+    }
+  }
+
+  // A new search starts clean. Whatever you opened before belongs to the old search, so
+  // it shouldn't sit under the new list looking like part of it. A job you opened that
+  // was still running stops being checked too, or it would pop back up when it finished.
+  // Your own submission from New Request is left running.
+  function clearOpenedResult() {
+    if (_activeJobId && _activeJobId !== _ownRunId) {
+      stopPolling();
+      _activeJobId = null;
+    }
+    showOnlyResult(null);
+  }
+
+  apiKeyEl.value     = stored('apiKey');
+
+  const lastJobId = stored('lastJobId');
+  if (lastJobId) document.getElementById('resumeJobId').value = lastJobId;
+
+  apiKeyEl.addEventListener('input',     () => localStorage.setItem('apiKey', apiKeyEl.value));
+
+  // ── Remember what you typed ────────────────────────────────────────────────
+  // Every text field is restored on load and kept after a run (successful or not), so
+  // a failure, a reload, or a closed tab never costs you the prompt and settings again.
+  // File attachments cannot be restored this way: browsers do not allow a page to
+  // repopulate a file input, so those must be re-attached after a reload.
+  function persistField(el, key) {
+    if (!el) return;
+    const saved = stored(key);
+    if (saved) el.value = saved;
+    el.addEventListener('input', () => localStorage.setItem(key, el.value));
+  }
+  persistField(promptEl,        'f_prompt');
+  persistField(modelEl,         'f_model');
+  persistField(temperatureEl,   'f_temperature');
+  persistField(maxTokensEl,     'f_maxTokens');
+  persistField(extraParamsEl,   'f_extraParams');
+  persistField(document.getElementById('queryName'), 'f_queryName');
+  persistField(document.getElementById('batchName'), 'f_batchName');
+  persistField(document.getElementById('helperPrompt'), 'f_helperPrompt');
+
+  // ── Model validation ───────────────────────────────────────────────────────
+  // Populated by loadModelSuggestions(). Empty means the list could not be fetched,
+  // in which case we never block a submit on it.
+  let knownModelIds = null;
+  let modelOverride = false;          // set by "Use it anyway"
+  const modelWarningEl = document.getElementById('modelWarning');
+
+  function clearModelWarning() {
+    modelWarningEl.style.display = 'none';
+    modelWarningEl.innerHTML = '';
+  }
+  /* True when submitting should proceed. Otherwise shows an inline warning with an
+     override button and returns false. */
+  function modelIsUsable(id) {
+    if (modelOverride) return true;
+    if (!knownModelIds || knownModelIds.size === 0) return true;   // no list => no check
+    if (!id || knownModelIds.has(id)) { clearModelWarning(); return true; }
+
+    const near = [...knownModelIds].filter(m => {
+      const t = id.toLowerCase();
+      return m.toLowerCase().includes(t.split('/').pop()) || t.includes(m.toLowerCase().split('/').pop());
+    }).slice(0, 4);
+
+    modelWarningEl.style.display = 'block';
+    modelWarningEl.style.cssText =
+      'display:block;margin-top:0.5rem;padding:0.6rem 0.75rem;border:1px solid #f0b3b3;' +
+      'background:#fff0f0;border-radius:5px;font-size:0.85rem;color:#c0392b;';
+    modelWarningEl.innerHTML =
+      `<strong>“${escapeHtml(id)}” is not in OpenRouter's model list.</strong> ` +
+      `Check the spelling, or pick one from the suggestions.` +
+      (near.length ? `<div style="margin-top:0.4rem;color:#555;">Did you mean ` +
+        near.map(m => `<code>${escapeHtml(m)}</code>`).join(' or ') + `?</div>` : '');
+    const btn = document.createElement('button');
+    btn.className = 'btn-secondary';
+    btn.textContent = 'Use it anyway';
+    btn.style.cssText = 'margin-top:0.5rem;padding:0.25rem 0.6rem;font-size:0.8rem;';
+    btn.addEventListener('click', () => { modelOverride = true; clearModelWarning(); });
+    modelWarningEl.append(btn);
+    modelWarningEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return false;
+  }
+  // Typing a different model re-arms the check.
+  modelEl.addEventListener('input', () => { modelOverride = false; clearModelWarning(); });
+
+  // ── Model autocomplete ────────────────────────────────────────────────────
+  (async function loadModelSuggestions() {
+    const datalist = document.getElementById('modelSuggestions');
+    if (!datalist) return;
+    const CACHE_KEY = 'or_models_v1';
+    const CACHE_TTL = 30 * 60 * 1000; // 30 min
+
+    let models;
+    try {
+      const cached = sessionStorage.getItem(CACHE_KEY);
+      if (cached) {
+        const { ts, data } = JSON.parse(cached);
+        if (Date.now() - ts < CACHE_TTL) models = data;
+      }
+      if (!models) {
+        const res = await fetch('https://openrouter.ai/api/v1/models');
+        if (!res.ok) return;
+        const json = await res.json();
+        models = (json.data || []).filter(m => !m.id.startsWith('~'));
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: models }));
+      }
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.label = m.name || m.id;
+        datalist.appendChild(opt);
+      }
+      // Same list backs the pre-submit check for a mistyped model id.
+      knownModelIds = new Set(models.map(m => m.id));
+    } catch { /* autocomplete is optional — silently ignore fetch errors */ }
+  })();
+
+  // ── Status helpers ──────────────────────────────────────────────────────────
+  const statusEl = document.getElementById('status');
+  // Takes the element so each tab can own its banner: #status is inside tab-new and is
+  // hidden whenever another tab is showing, so the Merge tab writes to #mergeStatus.
+  function setStatusOn(el, type, msg) {
+    el.className = type;
+    el.textContent = msg;                               // textContent auto-escapes msg
+    if (type === 'loading') {
+      const sp = document.createElement('span');
+      sp.className = 'spinner';
+      el.prepend(sp);                                   // animated indicator during work
+    }
+    if (type === 'loading' || type === 'error') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });   // never off-screen
+    }
+  }
+  function clearStatusOn(el) { el.className = ''; el.style.display = 'none'; el.textContent = ''; }
+  function setStatus(type, msg) { setStatusOn(statusEl, type, msg); }
+  function clearStatus() { clearStatusOn(statusEl); }
+
+  // Read a response body without throwing on non-JSON (e.g. a Cloudflare 413 is HTML).
+  async function readResponse(res) {
+    const text = await res.text();
+    try { return text ? JSON.parse(text) : {}; }
+    catch { return {}; }
+  }
+  function errorMessage(res, data) {
+    if (data && data.detail) return data.detail;
+    if (res.status === 413) return 'Upload too large for the server. Try fewer or smaller files at a time.';
+    return `Error ${res.status}`;
+  }
+
+  // Upload batch files in size-bounded chunks so no single request exceeds an upstream
+  // proxy's body limit (e.g. Cloudflare's 100 MB). Kept in sync with the CLI/server.
+  const UPLOAD_CHUNK_LIMIT = 80 * 1024 * 1024;
+  async function stageFilesInChunks(fileList) {
+    // POST files to /api/batch-uploads in groups, threading upload_session across
+    // requests. Returns the session id, or null if a request failed (error already shown).
+    const groups = [];
+    let cur = [], size = 0;
+    for (const f of fileList) {
+      if (cur.length && size + f.size > UPLOAD_CHUNK_LIMIT) { groups.push(cur); cur = []; size = 0; }
+      cur.push(f); size += f.size;
+    }
+    if (cur.length) groups.push(cur);
+
+    let session = '', done = 0;
+    for (const group of groups) {
+      setStatus('loading', `Uploading files… (${done} / ${fileList.length})`);
+      const fd = new FormData();
+      if (session) fd.append('upload_session', session);
+      for (const f of group) fd.append('files', f);
+      let res;
+      try { res = await apiFetch('/api/batch-uploads', { method: 'POST', body: fd }); }
+      catch (e) { setStatus('error', 'Could not reach the server while uploading files.'); return null; }
+      const data = await readResponse(res);
+      if (!res.ok) { setStatus('error', errorMessage(res, data)); return null; }
+      session = data.upload_session;
+      done += group.length;
+      setStatus('loading', `Uploading files… (${done} / ${fileList.length})`);
+    }
+    return session;
+  }
+  function hideJobBanner() { document.getElementById('jobBanner').style.display = 'none'; }
+
+  // ── Last run summary ───────────────────────────────────────────────────────
+  // A record of what you just submitted that stays on screen: name, Request ID, model,
+  // status, and the full error when it fails. Without this a failed run left nothing
+  // behind and you could not tell what had been run, or why it broke.
+  const runSummaryEl = document.getElementById('runSummary');
+  let _lastRun = null;          // {name, request_id, model, kind}
+
+  function noteRun(info) { _lastRun = { ...(_lastRun || {}), ...info }; renderRunSummary(); }
+
+  function renderRunSummary() {
+    if (!_lastRun) { runSummaryEl.style.display = 'none'; return; }
+    const r = _lastRun;
+    const failed = r.status === 'error';
+    const done   = r.status === 'done';
+    const colour = failed ? '#c0392b' : (done ? '#27ae60' : '#2a5aaa');
+    const label  = failed ? 'Failed' : (done ? 'Finished' : 'Running');
+
+    runSummaryEl.style.display = 'block';
+    runSummaryEl.style.borderLeft = `4px solid ${colour}`;
+    runSummaryEl.innerHTML =
+      `<h2 style="margin-bottom:0.5rem;">Last run <span style="color:${colour};font-size:0.9rem;">${label}</span></h2>` +
+      `<div class="provenance-grid" style="font-size:0.86rem;">` +
+        (r.name ? `<span class="key">Name</span><span class="val">${escapeHtml(r.name)}</span>` : '') +
+        `<span class="key">Type</span><span class="val">${r.kind === 'batch' ? 'Batch' : 'Single prompt'}</span>` +
+        (r.request_id ? `<span class="key">Request ID</span><span class="val mono">${escapeHtml(r.request_id)}</span>` : '') +
+        (r.model ? `<span class="key">Model</span><span class="val">${escapeHtml(r.model)}</span>` : '') +
+      `</div>`;
+
+    if (failed && r.error) {
+      const box = document.createElement('div');
+      box.style.cssText =
+        'margin-top:0.75rem;padding:0.7rem 0.85rem;border:1px solid #f0b3b3;background:#fff5f5;' +
+        'border-radius:5px;color:#c0392b;font-size:0.87rem;';
+      box.append(errorDetails(r.error, 'What went wrong'));
+      runSummaryEl.append(box);
+    }
+    if (r.hint) {
+      const p = document.createElement('p');
+      p.className = 'hint';
+      p.style.marginTop = '0.6rem';
+      p.textContent = r.hint;
+      runSummaryEl.append(p);
+    }
+  }
+
+  // Long provider errors are unreadable inline, so show a short line plus an
+  // expandable block with the untouched text and a copy button.
+  function errorDetails(raw, heading) {
+    const wrap = document.createElement('div');
+    const text = String(raw || 'unknown error');
+    const head = document.createElement('div');
+    head.innerHTML = `<strong>${escapeHtml(heading)}:</strong> ${escapeHtml(text.slice(0, 160))}${text.length > 160 ? '…' : ''}`;
+    wrap.append(head);
+
+    const det = document.createElement('details');
+    det.style.marginTop = '0.4rem';
+    const sum = document.createElement('summary');
+    sum.textContent = 'Show full error';
+    sum.style.cssText = 'cursor:pointer;color:#4a7cdc;font-size:0.83rem;';
+    const pre = document.createElement('pre');
+    pre.textContent = text;
+    pre.style.cssText =
+      'white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #eee;' +
+      'border-radius:4px;padding:0.5rem;margin:0.4rem 0 0;font-size:0.8rem;color:#333;max-height:16rem;overflow:auto;';
+    const copy = document.createElement('button');
+    copy.className = 'btn-secondary';
+    copy.textContent = 'Copy error';
+    copy.style.cssText = 'margin-top:0.4rem;padding:0.2rem 0.6rem;font-size:0.78rem;';
+    copy.addEventListener('click', () => {
+      navigator.clipboard.writeText(text).then(() => {
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy error'; }, 1500);
+      });
+    });
+    det.append(sum, pre, copy);
+    wrap.append(det);
+    return wrap;
+  }
+
+  // ── Workflow toggle ───────────────────────────────────────────────────────
+  workflowModeEl.addEventListener('change', () => {
+    const batch = workflowModeEl.value === 'batch';
+    singlePanel.style.display = batch ? 'none' : 'block';
+    batchPanel.style.display  = batch ? 'block' : 'none';
+    // Only the result panel for the *other* workflow is put away. The run summary
+    // stays put, so switching tabs never hides how the last run ended.
+    if (batch) { outputPanel.style.display = 'none'; }
+    else       { batchResultsPanel.style.display = 'none'; }
+    updateBatchSummary();
+  });
+
+  // ── Single-prompt file handling ─────────────────────────────────────────────
+  const uploadZone  = document.getElementById('uploadZone');
+  const fileInput   = document.getElementById('fileInput');
+  const filePillsEl = document.getElementById('filePills');
+  let attachedFiles = [];
+
+  uploadZone.addEventListener('click', () => fileInput.click());
+  uploadZone.addEventListener('dragover',  e => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
+  uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+  uploadZone.addEventListener('drop', e => { e.preventDefault(); uploadZone.classList.remove('drag-over'); handleFiles(e.dataTransfer.files); });
+  fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
+
+  function handleFiles(fileList) {
+    for (const file of fileList) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl   = reader.result;
+        const data_b64  = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        const mime_type = file.type || 'application/octet-stream';
+        attachedFiles.push({ filename: file.name, mime_type, data_b64 });
+        renderPills();
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  // Save an attachment back to disk so you can confirm the right file went in.
+  // Works before the request is sent, which is when it matters — the server keeps only
+  // each file's SHA-256 hash, never the bytes, so this cannot be offered afterwards.
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function base64ToBlob(b64, mime) {
+    const bytes = atob(b64);
+    const buf = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
+    return new Blob([buf], { type: mime || 'application/octet-stream' });
+  }
+  // A "save a copy" control for a file pill.
+  function pillDownloadBtn(getBlob, filename) {
+    const btn = document.createElement('button');
+    btn.className = 'pill-download';
+    btn.title = `Download ${filename} to check it is the right file`;
+    btn.textContent = '↓';
+    btn.style.cssText = 'background:none;border:none;cursor:pointer;color:#4a7cdc;font-weight:700;padding:0 0.25rem;';
+    btn.addEventListener('click', e => { e.stopPropagation(); downloadBlob(getBlob(), filename); });
+    return btn;
+  }
+
+  function renderPills() {
+    filePillsEl.innerHTML = '';
+    attachedFiles.forEach((f, i) => {
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.innerHTML = `${escapeHtml(f.filename)} <button class="pill-remove" title="Remove">&times;</button>`;
+      pill.querySelector('.pill-remove').addEventListener('click', () => { attachedFiles.splice(i, 1); renderPills(); });
+      pill.insertBefore(pillDownloadBtn(() => base64ToBlob(f.data_b64, f.mime_type), f.filename),
+                        pill.querySelector('.pill-remove'));
+      filePillsEl.appendChild(pill);
+    });
+    // The PDF method picker only matters when a PDF is attached.
+    const pdfField = document.getElementById('singlePdfField');
+    if (pdfField) {
+      const hasPdf = attachedFiles.some(f => (f.mime_type || '').toLowerCase() === 'application/pdf'
+                                          || /\.pdf$/i.test(f.filename));
+      pdfField.style.display = hasPdf ? 'block' : 'none';
+    }
+  }
+
+  // ── Batch file handling (real File objects sent as multipart) ───────────────
+  let batchFiles = [];   // File[]
+  let jsonlFile  = null; // File
+
+  const batchFilesZone  = document.getElementById('batchFilesZone');
+  const batchFilesInput = document.getElementById('batchFilesInput');
+  const batchFilePills  = document.getElementById('batchFilePills');
+
+  function renderBatchFilePills() {
+    batchFilePills.innerHTML = '';
+    batchFiles.forEach((f, i) => {
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.innerHTML = `${escapeHtml(f.name)} <button class="pill-remove" title="Remove">&times;</button>`;
+      pill.querySelector('.pill-remove').addEventListener('click', () => { batchFiles.splice(i, 1); renderBatchFilePills(); updateBatchSummary(); });
+      pill.insertBefore(pillDownloadBtn(() => f, f.name), pill.querySelector('.pill-remove'));
+      batchFilePills.appendChild(pill);
+    });
+    // The PDF method only matters once a PDF is in the batch.
+    const pdfField = document.getElementById('batchPdfField');
+    if (pdfField) {
+      const hasPdf = batchFiles.some(f => (f.type || '').toLowerCase() === 'application/pdf'
+                                       || /\.pdf$/i.test(f.name));
+      pdfField.style.display = hasPdf ? 'block' : 'none';
+    }
+  }
+  // A batch line names its files by filename alone, so two different files with the
+  // same name can't both be in a batch. Adding the very same file again is just skipped.
+  function addBatchFiles(list) {
+    const clashes = [];
+    for (const f of list) {
+      const prev = batchFiles.find(b => b.name.toLowerCase() === f.name.toLowerCase());
+      if (!prev) batchFiles.push(f);
+      else if (prev.size !== f.size || prev.lastModified !== f.lastModified) clashes.push(f.name);
+    }
+    renderBatchFilePills(); updateBatchSummary();
+    if (clashes.length) {
+      setStatus('error', `You already added a different file called ${clashes.join(', ')}, so ` +
+        `${clashes.length === 1 ? 'it was' : 'they were'} left out. Files are matched by name, ` +
+        `so rename one of them and add it again.`);
+    }
+  }
+
+  function clearSingleUploads() {
+    attachedFiles = [];
+    filePillsEl.innerHTML = '';
+    fileInput.value = '';
+  }
+
+  function clearBatchUploads() {
+    batchFiles = [];
+    jsonlFile = null;
+    batchFilePills.innerHTML = '';
+    batchFilesInput.value = '';
+    jsonlInput.value = '';
+    document.getElementById('jsonlName').textContent = '';
+    updateBatchSummary();
+    // The batch name is deliberately left alone: it is remembered like every other
+    // text field so a failed run can be resubmitted without retyping it.
+  }
+
+  batchFilesZone.addEventListener('click', () => batchFilesInput.click());
+  batchFilesInput.addEventListener('change', () => { addBatchFiles(batchFilesInput.files); batchFilesInput.value = ''; });
+  batchFilesZone.addEventListener('dragover',  e => { e.preventDefault(); batchFilesZone.classList.add('drag-over'); });
+  batchFilesZone.addEventListener('dragleave', () => batchFilesZone.classList.remove('drag-over'));
+  batchFilesZone.addEventListener('drop', e => { e.preventDefault(); batchFilesZone.classList.remove('drag-over'); addBatchFiles(e.dataTransfer.files); });
+
+  // ── Merge Signatures tab ────────────────────────────────────────────────────
+  // Records and receipts go in together; the server classifies each file by content,
+  // so the user never has to say which is which.
+  let mergeFiles = [];   // File[]
+
+  const mergeFilesZone  = document.getElementById('mergeFilesZone');
+  const mergeFilesInput = document.getElementById('mergeFilesInput');
+  const mergeFilePills  = document.getElementById('mergeFilePills');
+  const mergeStatusEl   = document.getElementById('mergeStatus');
+  const mergeJobsList   = document.getElementById('mergeJobsList');
+
+  function renderMergeFilePills() {
+    mergeFilePills.innerHTML = '';
+    mergeFiles.forEach((f, i) => {
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.innerHTML = `${escapeHtml(f.name)} <button class="pill-remove" title="Remove">&times;</button>`;
+      pill.querySelector('.pill-remove').addEventListener('click', () => { mergeFiles.splice(i, 1); renderMergeFilePills(); });
+      pill.insertBefore(pillDownloadBtn(() => f, f.name), pill.querySelector('.pill-remove'));
+      mergeFilePills.appendChild(pill);
+    });
+  }
+  // Adds rather than replaces, so files can be dragged in a few at a time.
+  function addMergeFiles(list) { for (const f of list) mergeFiles.push(f); renderMergeFilePills(); }
+
+  mergeFilesZone.addEventListener('click', () => mergeFilesInput.click());
+  mergeFilesInput.addEventListener('change', () => { addMergeFiles(mergeFilesInput.files); mergeFilesInput.value = ''; });
+  mergeFilesZone.addEventListener('dragover',  e => { e.preventDefault(); mergeFilesZone.classList.add('drag-over'); });
+  mergeFilesZone.addEventListener('dragleave', () => mergeFilesZone.classList.remove('drag-over'));
+  mergeFilesZone.addEventListener('drop', e => { e.preventDefault(); mergeFilesZone.classList.remove('drag-over'); addMergeFiles(e.dataTransfer.files); });
+
+  document.getElementById('mergeClearBtn').addEventListener('click', () => {
+    mergeFiles = [];
+    mergeFilesInput.value = '';
+    renderMergeFilePills();
+    mergeJobsList.querySelectorAll('.merge-pick').forEach(b => { b.checked = false; });
+    clearStatusOn(mergeStatusEl);
+  });
+
+  // Pick past runs off the server instead of downloading and re-uploading them.
+  async function loadMergeJobs() {
+    mergeJobsList.innerHTML = '<p class="empty-log">Loading…</p>';
+    try {
+      const res  = await apiFetch('/api/jobs');
+      const jobs = await readResponse(res);
+      if (!res.ok) { mergeJobsList.innerHTML = `<p class="empty-log">${escapeHtml(errorMessage(res, jobs))}</p>`; return; }
+      if (!jobs.length) { mergeJobsList.innerHTML = '<p class="empty-log">You have no runs yet.</p>'; return; }
+      renderJobList(jobs, mergeJobsList, { selectable: true });
+    } catch (err) {
+      mergeJobsList.innerHTML = '<p class="empty-log">Could not reach the server.</p>';
+    }
+  }
+  document.getElementById('mergeListBtn').addEventListener('click', () => {
+    clearOpenedResult();
+    clearStatusOn(mergeStatusEl);
+    loadMergeJobs();
+  });
+
+  function selectedMergeJobs() {
+    return [...mergeJobsList.querySelectorAll('.merge-pick:checked')].map(b => b.value);
+  }
+
+  function readAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload  = () => resolve(String(r.result).split(',')[1] || '');
+      r.onerror = () => reject(new Error(`Could not read ${file.name}`));
+      r.readAsDataURL(file);
+    });
+  }
+
+  document.getElementById('mergeBtn').addEventListener('click', async () => {
+    const jobs = selectedMergeJobs();
+    if (jobs.length + mergeFiles.length < 2) {
+      setStatusOn(mergeStatusEl, 'error',
+        'Pick at least two runs to merge, or upload a record and its receipt.');
+      return;
+    }
+    const btn = document.getElementById('mergeBtn');
+    btn.disabled = true;
+    setStatusOn(mergeStatusEl, 'loading', 'Checking every record and receipt, then signing…');
+    try {
+      const files = [];
+      for (const f of mergeFiles) {
+        files.push({ filename: f.name, mime_type: f.type || 'application/json',
+                     data_b64: await readAsBase64(f) });
+      }
+      const res  = await apiFetch('/api/merge', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobs, files,
+          merge_name: document.getElementById('mergeName').value.trim(),
+        }),
+      });
+      const data = await readResponse(res);
+      if (!res.ok) {
+        // A refusal names the offending file and why, so show it in full.
+        clearStatusOn(mergeStatusEl);
+        mergeStatusEl.className = 'error';
+        mergeStatusEl.style.display = 'block';
+        mergeStatusEl.textContent = '';
+        mergeStatusEl.append(errorDetails(errorMessage(res, data), 'Merge refused'));
+        return;
+      }
+      renderMergedJob(data.record, data.receipt, data);
+      // The panel below has the details, so this line only adds what it doesn't say.
+      setStatusOn(mergeStatusEl, 'success',
+        'Merged and signed. It is saved to your runs, so you will also find it in My Jobs.');
+      mergedJobPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // Reload the list so the new merge appears in it — proof it was saved, and it can
+      // be ticked straight away to merge again.
+      if (mergeJobsList.querySelector('.merge-pick')) loadMergeJobs();
+    } catch (err) {
+      setStatusOn(mergeStatusEl, 'error', `Could not reach the server (${err.message}).`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+
+  const jsonlZone  = document.getElementById('jsonlZone');
+  const jsonlInput = document.getElementById('jsonlInput');
+  const jsonlName  = document.getElementById('jsonlName');
+  function setJsonl(f) {
+    jsonlFile = f;
+    jsonlName.innerHTML = '';
+    if (f) {
+      // The same pill every other upload gets. The arrow saves a copy so you can check
+      // the right file went in, and the x takes it back out.
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.innerHTML = `${escapeHtml(f.name)} <button class="pill-remove" title="Remove">&times;</button>`;
+      pill.querySelector('.pill-remove').addEventListener('click', () => setJsonl(null));
+      pill.insertBefore(pillDownloadBtn(() => f, f.name), pill.querySelector('.pill-remove'));
+      jsonlName.appendChild(pill);
+    }
+    updateBatchSummary();
+  }
+
+  jsonlZone.addEventListener('click', () => jsonlInput.click());
+  jsonlInput.addEventListener('change', () => { if (jsonlInput.files[0]) setJsonl(jsonlInput.files[0]); jsonlInput.value = ''; });
+  jsonlZone.addEventListener('dragover',  e => { e.preventDefault(); jsonlZone.classList.add('drag-over'); });
+  jsonlZone.addEventListener('dragleave', () => jsonlZone.classList.remove('drag-over'));
+  jsonlZone.addEventListener('drop', e => { e.preventDefault(); jsonlZone.classList.remove('drag-over'); if (e.dataTransfer.files[0]) setJsonl(e.dataTransfer.files[0]); });
+
+  // ── Batch sub-mode toggle ───────────────────────────────────────────────────
+  const batchJsonlPanel  = document.getElementById('batchJsonlPanel');
+  const batchHelperPanel = document.getElementById('batchHelperPanel');
+  function currentBatchMode() {
+    const checked = document.querySelector('input[name="batchMode"]:checked');
+    return checked ? checked.value : 'jsonl';
+  }
+  document.querySelectorAll('input[name="batchMode"]').forEach(r => r.addEventListener('change', () => {
+    const mode = currentBatchMode();
+    batchJsonlPanel.style.display  = mode === 'jsonl'  ? 'block' : 'none';
+    batchHelperPanel.style.display = mode === 'helper' ? 'block' : 'none';
+    updateBatchSummary();
+  }));
+
+  function updateBatchSummary() {
+    const summaryEl = document.getElementById('batchSummary');
+    if (!summaryEl) return;
+    const mode  = currentBatchMode();
+    const model = modelEl.value;
+    // Said as a sentence, so it reads like a check of what's about to happen.
+    const nFiles = batchFiles.length;
+    const files  = `<strong>${nFiles}</strong> file${nFiles === 1 ? '' : 's'}`;
+    const using  = model ? ` using <strong>${escapeHtml(model)}</strong>` : '';
+    if (mode === 'helper') {
+      summaryEl.innerHTML = nFiles
+        ? `This will run <strong>${nFiles}</strong> request${nFiles === 1 ? '' : 's'}, one for each file${using}.`
+        : 'Add the files you want the prompt run on, and the summary will show here.';
+    } else {
+      summaryEl.innerHTML = jsonlFile
+        ? `This will run one request for each line of your JSONL file${using}, with ${files} uploaded for the lines to use.`
+        : 'Add a JSONL file, and the summary will show here.';
+    }
+  }
+  modelEl.addEventListener('input', updateBatchSummary);
+
+  // ── Polling state ─────────────────────────────────────────────────────────
+  let _pollTimer    = null;
+  let _activeJobId  = null;
+  let lastRecord    = null;
+  let lastReceipt   = null;
+  // The job you submitted from New Request. Only that one may touch the New Request
+  // form, its banner, and the Last run card. A job you open from Check a Job or My Jobs
+  // is only being looked at, so it reports next to where you opened it instead.
+  let _ownRunId     = null;
+  let _openStatusEl = null;
+
+  function openStatus(type, msg) {
+    const el = _openStatusEl || document.getElementById('resumeResult');
+    if (!type) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.className = type;            // pending | done | error
+    el.style.display = 'block';
+    el.textContent = '';
+    if (msg instanceof Node) el.append(msg); else el.textContent = msg;
+  }
+
+  const submitBtn      = document.getElementById('submitBtn');
+  const submitBatchBtn = document.getElementById('submitBatchBtn');
+
+  function startPolling(jobId) {
+    _activeJobId = jobId;
+    localStorage.setItem('lastJobId', jobId);
+    document.getElementById('resumeJobId').value = jobId;
+
+    if (jobId === _ownRunId) {
+      document.getElementById('currentJobId').textContent = jobId;
+      document.getElementById('jobBanner').style.display = 'block';
+    }
+
+    stopPolling();
+    _pollTimer = setInterval(() => pollJob(jobId), 3000);
+    pollJob(jobId); // immediate first check
+  }
+
+  function stopPolling() {
+    if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+  }
+
+  async function pollJob(jobId) {
+    const own = jobId === _ownRunId;
+    try {
+      const res = await apiFetch(`/api/job/${encodeURIComponent(jobId)}`);
+      if (jobId !== _activeJobId) return;   // a different job was opened mid-flight; drop this
+      const job = await readResponse(res);
+
+      if (!res.ok) {
+        stopPolling();
+        if (own) { setStatus('error', errorMessage(res, job)); hideJobBanner(); }
+        else openStatus('error', errorMessage(res, job));
+        return;
+      }
+
+      const elapsed = job.created_at
+        ? Math.round((Date.now() - new Date(job.created_at).getTime()) / 1000)
+        : '?';
+      if (own) document.getElementById('pollStatus').textContent = `Checking… (${elapsed}s elapsed)`;
+
+      if (job.type === 'batch') {
+        renderBatchOutput(job);
+        if (job.status === 'done' || job.status === 'awaiting_finalize' || job.status === 'error') {
+          stopPolling();
+          if (own) {
+            hideJobBanner();
+            noteRun({ status: job.status, error: job.error });
+            if (job.status === 'error') setStatus('error', job.error || 'The batch failed.');
+            else clearStatus();
+            if (job.status === 'done') clearBatchUploads();   // only once it truly succeeded
+          } else if (job.status === 'error') {
+            openStatus('error', job.error || 'The batch failed.');
+          }
+        }
+        return;
+      }
+
+      if (job.status === 'done') {
+        stopPolling();
+        if (own) { hideJobBanner(); clearStatus(); noteRun({ status: 'done' }); }
+        else openStatus(null);
+        renderOutput(job.record, job.receipt, job.output);
+        if (own) clearSingleUploads();          // succeeded: safe to release the attachments
+      } else if (job.status === 'error') {
+        stopPolling();
+        if (own) {
+          hideJobBanner();
+          setStatus('error', job.error || 'The job failed.');
+          // Keep the summary, the error, and every attachment so the run can be retried.
+          noteRun({ status: 'error', error: job.error || 'The job failed.',
+                    hint: 'Your prompt, settings and attachments are still here, so you can fix the problem and submit again.' });
+        } else {
+          const who = job.query_name ? `“${job.query_name}” ` : '';
+          openStatus('error', errorDetails(job.error || 'The job failed.', `Job ${who}failed`));
+        }
+      } else if (!own) {
+        openStatus('pending', `Still running after ${elapsed}s. The result will appear below as soon as it finishes.`);
+      }
+    } catch (err) {
+      if (own) document.getElementById('pollStatus').textContent = 'Network error, retrying…';
+      else openStatus('pending', 'Lost the connection for a moment. Trying again…');
+    }
+  }
+
+  // ── Submit (single) ─────────────────────────────────────────────────────────
+  submitBtn.addEventListener('click', async () => {
+    const api_key       = apiKeyEl.value.trim();
+    const model         = modelEl.value;
+    const prompt        = promptEl.value.trim();
+
+    clearStatus();
+    if (!api_key)        { setStatus('error', 'Please enter an OpenRouter API key.'); return; }
+    if (!prompt)         { setStatus('error', 'Please enter a prompt.'); return; }
+
+    const extra = parseExtraParams();
+    if (!extra.ok) { setStatus('error', extra.error); return; }
+    const tempVal = parseFloat(temperatureEl.value);
+    const maxTok  = parseInt(maxTokensEl.value, 10);
+    const model_params = {};
+    if (!isNaN(tempVal)) model_params.temperature = tempVal;
+    if (!isNaN(maxTok) && maxTokensEl.value.trim()) model_params.max_tokens = maxTok;
+    Object.assign(model_params, extra.params);   // --param-style extras win on conflict
+
+    if (!modelIsUsable(model.trim())) return;   // typo guard, with its own override
+
+    const query_name = document.getElementById('queryName').value.trim();
+    const pdf_mode   = document.getElementById('singlePdfMode').value || 'auto';
+
+    submitBtn.disabled = true;
+    stopPolling();
+    noteRun({ kind: 'single', name: query_name, model, request_id: null,
+              status: 'running', error: null, hint: null });
+
+    try {
+      const res = await apiFetch('/api/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key, model, model_params, prompt,
+                               files: attachedFiles, query_name, pdf_mode }),
+      });
+      const data = await readResponse(res);
+      if (!res.ok) {
+        const msg = errorMessage(res, data);
+        setStatus('error', msg);
+        noteRun({ status: 'error', error: msg,
+                  hint: 'Nothing was submitted. Your prompt, settings and attachments are unchanged.' });
+        submitBtn.disabled = false;
+        return;
+      }
+      noteRun({ request_id: data.request_id });
+      _ownRunId = data.request_id;
+      startPolling(data.request_id);
+      // Attachments stay until the job actually succeeds (see pollJob), so a failure
+      // never costs you the files you picked.
+      submitBtn.disabled = false;
+    } catch (err) {
+      setStatus('error', 'Could not reach the server.');
+      noteRun({ status: 'error', error: 'Could not reach the server.',
+                hint: 'Nothing was submitted. Your prompt, settings and attachments are unchanged.' });
+      submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('clearSingleBtn').addEventListener('click', () => {
+    clearSingleUploads();
+    renderPills();
+  });
+
+  // ── Submit (batch) ────────────────────────────────────────────────────────
+  submitBatchBtn.addEventListener('click', async () => {
+    const api_key       = apiKeyEl.value.trim();
+
+    clearStatus();
+    if (!api_key)        { setStatus('error', 'Please enter an OpenRouter API key.'); return; }
+    const extra = parseExtraParams();
+    if (!extra.ok) { setStatus('error', extra.error); return; }
+
+    const mode = currentBatchMode();
+    let jsonlBlob, jsonlFilename = 'batch.jsonl';
+
+    if (mode === 'jsonl') {
+      if (!jsonlFile) { setStatus('error', 'Please upload a JSONL file.'); return; }
+      jsonlBlob = jsonlFile;
+      jsonlFilename = jsonlFile.name;
+    } else {
+      const sharedPrompt = document.getElementById('helperPrompt').value.trim();
+      if (!sharedPrompt)          { setStatus('error', 'Please enter a shared prompt.'); return; }
+      if (batchFiles.length === 0) { setStatus('error', 'Please upload at least one file.'); return; }
+      const lines = batchFiles.map(f => {
+        const stem = f.name.replace(/\.[^/.]+$/, '');
+        return JSON.stringify({ custom_id: stem, prompt: sharedPrompt, files: [f.name] });
+      });
+      jsonlBlob = new Blob([lines.join('\n')], { type: 'application/jsonl' });
+    }
+
+    // In JSONL mode a line may name its own model, so an empty/absent default is fine;
+    // only check the box when it is actually going to be used.
+    if (modelEl.value.trim() && !modelIsUsable(modelEl.value.trim())) return;
+
+    const batch_name = document.getElementById('batchName').value.trim();
+
+    submitBatchBtn.disabled = true;
+    stopPolling();
+    setStatus('loading', 'Preparing batch…');
+    noteRun({ kind: 'batch', name: batch_name, model: modelEl.value.trim(),
+              request_id: null, status: 'running', error: null, hint: null });
+
+    try {
+      // When the attached files are large in aggregate, stage them in chunks first so
+      // no single request exceeds an upstream proxy's body limit (e.g. Cloudflare 100 MB).
+      const totalBytes = batchFiles.reduce((a, f) => a + f.size, 0);
+      let uploadSession = '';
+      if (batchFiles.length && totalBytes > UPLOAD_CHUNK_LIMIT) {
+        uploadSession = await stageFilesInChunks(batchFiles);
+        if (uploadSession === null) {                       // error already shown
+          noteRun({ status: 'error', error: statusEl.textContent || 'Uploading the files failed.',
+                    hint: 'Your files are still attached, so you can try again.' });
+          submitBatchBtn.disabled = false;
+          return;
+        }
+      }
+
+      const fd = new FormData();
+      fd.append('api_key', api_key);
+      fd.append('jsonl', jsonlBlob, jsonlFilename);
+      if (uploadSession) fd.append('upload_session', uploadSession);   // files already staged
+      else for (const f of batchFiles) fd.append('files', f);         // small batch: inline
+      fd.append('model', modelEl.value);
+      fd.append('temperature', temperatureEl.value);
+      fd.append('max_tokens', maxTokensEl.value);
+      fd.append('model_params', JSON.stringify(extra.params));   // default for every item
+      fd.append('batch_name', batch_name);
+      fd.append('pdf_mode', document.getElementById('batchPdfMode').value || 'auto');
+
+      setStatus('loading', 'Submitting batch…');
+      const res = await apiFetch('/api/batch-query', { method: 'POST', body: fd });
+      const data = await readResponse(res);
+      if (!res.ok) {
+        const msg = errorMessage(res, data);
+        setStatus('error', msg);
+        noteRun({ status: 'error', error: msg,
+                  hint: 'Nothing was submitted. Your files and settings are unchanged.' });
+        submitBatchBtn.disabled = false;
+        return;
+      }
+      clearStatus();
+      noteRun({ request_id: data.request_id });
+      _ownRunId = data.request_id;
+      startPolling(data.request_id);
+      // Files stay attached until the batch finishes successfully (see pollJob).
+      submitBatchBtn.disabled = false;
+    } catch (err) {
+      setStatus('error', 'Could not reach the server.');
+      noteRun({ status: 'error', error: 'Could not reach the server.',
+                hint: 'Nothing was submitted. Your files and settings are unchanged.' });
+      submitBatchBtn.disabled = false;
+    }
+  });
+
+  // ── Batch retry / finalize ──────────────────────────────────────────────────
+  async function batchAction(jobId, action, pdfMode) {
+    // Your own batch reports in New Request. A batch you opened from a list reports in
+    // the tab you opened it from, where you can actually see it.
+    const own  = jobId === _ownRunId;
+    const say  = (type, msg) => own ? setStatus(type, msg) : openStatus(type === 'loading' ? 'pending' : type, msg);
+    const done = () => own ? clearStatus() : openStatus(null);
+    const msgs = { retry: 'Retrying the failed items…', finalize: 'Signing and saving…', cancel: 'Cancelling…' };
+    say('loading', msgs[action] || '…');
+    try {
+      const url = `/api/batch/${encodeURIComponent(jobId)}/${action}`;
+      const opts = { method: 'POST' };
+      if (action === 'retry') {
+        // Resend the key from the existing key field so a batch recovered after a
+        // server restart can re-run its un-run items (the server never stored it).
+        opts.headers = { 'Content-Type': 'application/json' };
+        opts.body = JSON.stringify({ pdf_mode: pdfMode || 'auto', api_key: apiKeyEl.value.trim() });
+      }
+      const res = await apiFetch(url, opts);
+      const data = await readResponse(res);
+      if (!res.ok) { say('error', errorMessage(res, data)); return; }
+      done();
+      if (action === 'retry' || action === 'cancel') {
+        startPolling(jobId);          // background task still running; resume polling
+      } else {
+        renderBatchOutput(data);      // finalize returns the finished job synchronously
+      }
+    } catch (err) {
+      say('error', 'Could not reach the server.');
+    }
+  }
+
+  // ── Copy request ID button ────────────────────────────────────────────────
+  document.getElementById('copyJobIdBtn').addEventListener('click', () => {
+    const val = document.getElementById('currentJobId').textContent;
+    navigator.clipboard.writeText(val).then(() => {
+      const btn = document.getElementById('copyJobIdBtn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+    });
+  });
+
+  // ── Render output (single) ──────────────────────────────────────────────────
+  // Show the answer collapsed, with a toggle only when there is more of it than fits.
+  // Must run while the panel is visible: a hidden element measures as zero height.
+  function setResponseText(text) {
+    const box    = document.getElementById('responseBox');
+    const fade   = document.getElementById('responseFade');
+    const row    = document.getElementById('responseToggleRow');
+    const toggle = document.getElementById('responseToggle');
+    const body   = text || '';
+
+    box.textContent = body;
+    box.classList.remove('expanded');
+    toggle.textContent = 'Show full response';
+    document.getElementById('responseMeta').textContent =
+      `${body.split('\n').length.toLocaleString()} lines, ${body.length.toLocaleString()} characters`;
+
+    const clipped = box.scrollHeight > box.clientHeight + 4;
+    row.style.display  = clipped ? 'flex' : 'none';
+    fade.style.display = clipped ? 'block' : 'none';
+  }
+
+  document.getElementById('responseToggle').addEventListener('click', () => {
+    const box  = document.getElementById('responseBox');
+    const open = box.classList.toggle('expanded');
+    document.getElementById('responseFade').style.display = open ? 'none' : 'block';
+    document.getElementById('responseToggle').textContent =
+      open ? 'Show less' : 'Show full response';
+  });
+
+  // An ML-DSA-87 signature is 4,627 bytes (9,254 hex characters), too long to show in full.
+  // Show its start; the whole signature is in the receipt you download.
+  // The start of the signature in the signature font, then the explanation as ordinary
+  // text, so the explanation wraps between words instead of mid-word.
+  function showSig(el, sig) {
+    el.textContent = '';
+    if (!sig) return;
+    if (sig.length <= 64) { el.textContent = sig; return; }
+    const hex = document.createElement('span');
+    hex.textContent = `${sig.slice(0, 32)}…`;
+    const note = document.createElement('span');
+    note.textContent = ` (ML-DSA-87, ${(sig.length / 2).toLocaleString()} bytes, all of it is in the receipt)`;
+    note.style.cssText = 'font-size:0.85rem;color:#666;word-break:normal;';
+    note.style.fontFamily = getComputedStyle(document.body).fontFamily;
+    el.append(hex, note);
+  }
+  function renderOutput(rec, receipt, outputText) {
+    lastRecord  = rec;
+    lastReceipt = receipt;
+
+    document.getElementById('recId').textContent    = rec.request_id;
+    document.getElementById('recTs').textContent    = new Date(rec.timestamp).toLocaleString();
+    document.getElementById('recModel').textContent = rec.model;
+    // Show the label the researcher gave this query, when there is one.
+    const nameLabel = document.getElementById('recNameLabel');
+    const nameVal   = document.getElementById('recName');
+    if (rec.query_name) {
+      nameLabel.style.display = ''; nameVal.style.display = '';
+      nameVal.textContent = rec.query_name;
+    } else {
+      nameLabel.style.display = 'none'; nameVal.style.display = 'none';
+    }
+
+    const u = rec.usage || {};
+    document.getElementById('recTokens').textContent =
+      `${u.prompt_tokens ?? '—'} in / ${u.completion_tokens ?? '—'} out / ${u.total_tokens ?? '—'} total`;
+    document.getElementById('recCost').textContent =
+      u.cost != null ? `$${u.cost.toFixed(6)}` : '—';
+    document.getElementById('recFinish').textContent = rec.finish_reason || '—';
+    document.getElementById('recHash').textContent   = rec.hash;
+
+    const sigLabel = document.getElementById('recSigLabel');
+    const sigEl    = document.getElementById('recSig');
+    if (receipt && receipt.signature) {
+      sigLabel.style.display = ''; sigEl.style.display = ''; showSig(sigEl, receipt.signature);
+    } else {
+      sigLabel.style.display = 'none'; sigEl.style.display = 'none';
+    }
+
+    const attachLabel = document.getElementById('recAttachLabel');
+    const attachEl    = document.getElementById('recAttach');
+    const recFiles = rec.files || rec.attachments;
+    if (recFiles && recFiles.length) {
+      attachLabel.style.display = ''; attachEl.style.display = '';
+      attachEl.textContent = recFiles.map(a => a.filename).join(', ');
+    } else {
+      attachLabel.style.display = 'none'; attachEl.style.display = 'none';
+    }
+
+    showOnlyResult(outputPanel);
+    setResponseText(outputText);   // after the panel is shown, so heights measure
+  }
+
+  // ── Render output (merged) ──────────────────────────────────────────────────
+  // Same rules as verify.detect_mode, so the page never disagrees with the verifier
+  // about what kind of record it is looking at.
+  function recordKind(r) {
+    if (r && r.records && typeof r.records === 'object' && 'merged_hash' in r) return 'merged';
+    if (r && 'items' in r && 'batch_hash' in r) return 'batch';
+    return 'single';
+  }
+  function requestCount(r) {
+    const k = recordKind(r);
+    if (k === 'merged') return Object.values(r.records).reduce((n, src) => n + requestCount(src), 0);
+    if (k === 'batch')  return (r.items || []).length;
+    return 1;
+  }
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  let lastMerged = null;   // the merge on screen, for its two download buttons
+  function renderMergedJob(rec, receipt, meta = {}) {
+    rec = rec || {}; receipt = receipt || {};
+    const id = meta.request_id || rec.request_id || rec.merged_id || 'merged';
+    lastMerged = { id, record: rec, receipt };
+
+    const set = (elId, v) => { document.getElementById(elId).textContent = v; };
+    const name = meta.merge_name || rec.merge_name;
+    for (const elId of ['mjNameLabel', 'mjName']) {
+      document.getElementById(elId).style.display = name ? '' : 'none';
+    }
+    set('mjName', name || '');
+    set('mjReqId', id);
+    set('mjMergedId', rec.merged_id || meta.merged_id || '');
+    set('mjCreated', rec.created_at ? new Date(rec.created_at).toLocaleString() : '');
+    const sources = Object.entries(rec.records || {});
+    set('mjSources', `${plural(sources.length, 'record')} combined`);
+    set('mjItems', plural(requestCount(rec), 'LLM request'));
+    set('mjHash', rec.merged_hash || '');
+    const hasSig = !!receipt.signature;
+    document.getElementById('mjSigLabel').style.display = hasSig ? '' : 'none';
+    document.getElementById('mjSig').style.display      = hasSig ? '' : 'none';
+    showSig(document.getElementById('mjSig'), receipt.signature || '');
+
+    // A merge has no single answer to show, so list what went into it instead.
+    const KIND = { single: 'Single query', batch: 'Batch', merged: 'Earlier merge' };
+    const list = document.getElementById('mjSourceList');
+    list.innerHTML = '';
+    for (const [key, src] of sources) {
+      const kind  = recordKind(src);
+      const label = src.batch_name || src.query_name || src.merge_name || key;
+      const model = kind === 'single' ? src.model : (kind === 'batch' ? src.model_default : '');
+      const row = document.createElement('div');
+      row.className = 'merged-src';
+      row.innerHTML = `<strong>${escapeHtml(label)}</strong> <span class="muted">· ${KIND[kind]} · ` +
+        `${plural(requestCount(src), 'request')}${model ? ` · ${escapeHtml(model)}` : ''}</span>`;
+      list.append(row);
+    }
+    showOnlyResult(mergedJobPanel);
+  }
+
+  document.getElementById('mjDownloadRecordBtn').addEventListener('click', () => {
+    if (lastMerged) triggerDownload(`${fileStem(lastMerged.record, lastMerged.id)}_record.json`, JSON.stringify(lastMerged.record, null, 2));
+  });
+  document.getElementById('mjDownloadReceiptBtn').addEventListener('click', () => {
+    if (lastMerged) triggerDownload(`${fileStem(lastMerged.record, lastMerged.id)}_receipt.json`, JSON.stringify(lastMerged.receipt, null, 2));
+  });
+
+  // ── Render output (batch) ───────────────────────────────────────────────────
+  function renderBatchOutput(job) {
+    showOnlyResult(batchResultsPanel);
+    document.getElementById('batchResultsTitle').textContent =
+      job.batch_name ? `Results for ${job.batch_name}` : 'Results';
+
+    const total  = job.requested_count;
+    const done   = job.completed;
+    const failed = job.failed;
+    const prog   = document.getElementById('batchProgress');
+
+    let line;
+    if (job.status === 'pending' || job.status === 'running') {
+      line = `Running… <strong>${done}/${total}</strong> done${failed ? `, ${failed} failed` : ''}.`;
+    } else if (job.status === 'awaiting_finalize') {
+      line = `<strong>${done}/${total}</strong> succeeded, <strong>${failed}</strong> failed. ` +
+             `Retry the failures, or sign &amp; save the successful items as one batch.`;
+    } else if (job.status === 'done') {
+      line = `Done. Batch <strong>${escapeHtml(job.request_id || '')}</strong> is ` +
+             `${job.signed ? 'signed' : 'recorded but not signed'}, with <strong>${done}</strong> ` +
+             `request${done === 1 ? '' : 's'} in it` +
+             `${failed ? `. ${failed} failed and ${failed === 1 ? 'is' : 'are'} left out of the signature` : ''}.`;
+    } else if (job.status === 'error') {
+      const e = String(job.error || 'unknown error');
+      line = `The batch failed. ${escapeHtml(e.slice(0, 160))}${e.length > 160 ? '…' : ''}` +
+        (e.length > 160
+          ? `<details style="margin-top:0.3rem;">` +
+            `<summary style="cursor:pointer;color:#4a7cdc;font-size:0.82rem;">Show full error</summary>` +
+            `<pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #eee;` +
+            `border-radius:4px;padding:0.5rem;margin:0.3rem 0 0;font-size:0.78rem;color:#333;` +
+            `max-height:14rem;overflow:auto;">${escapeHtml(e)}</pre></details>`
+          : '');
+    } else {
+      line = `This batch is ${escapeHtml(job.status)}.`;
+    }
+    prog.innerHTML = line;
+
+    // Actions
+    const actions = document.getElementById('batchActions');
+    actions.innerHTML = '';
+    if (job.status === 'running' || job.status === 'pending') {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'btn-danger';
+      cancelBtn.textContent = 'Cancel batch';
+      cancelBtn.addEventListener('click', () => batchAction(job.request_id, 'cancel'));
+      actions.append(cancelBtn);
+    } else if (job.status === 'awaiting_finalize') {
+      // PDF retry-method selector: the auto path (native → free Cloudflare) runs
+      // on the first try; if a PDF still won't parse, the user can retry those
+      // items with paid Mistral OCR or free local text extraction.
+      const pdfWrap = document.createElement('span');
+      pdfWrap.style.cssText = 'display:inline-flex;align-items:center;gap:0.35rem;margin-right:0.5rem;font-size:0.85rem;color:#555;';
+      const pdfLabel = document.createElement('label');
+      pdfLabel.textContent = 'PDF method:';
+      pdfLabel.htmlFor = 'retryPdfMode';
+      const pdfSel = document.createElement('select');
+      pdfSel.id = 'retryPdfMode';
+      pdfSel.style.cssText = 'padding:0.25rem 0.4rem;border:1px solid #ccc;border-radius:4px;font-size:0.85rem;';
+      pdfSel.innerHTML =
+        `<option value="auto">Default, OpenRouter decides</option>` +
+        `<option value="native">Native only</option>` +
+        `<option value="cloudflare">Cloudflare (free)</option>` +
+        `<option value="mistral">Mistral OCR (paid, $2/1000 pages)</option>` +
+        `<option value="text">Local text extraction (free, loses layout)</option>`;
+      pdfWrap.append(pdfLabel, pdfSel);
+
+      const retryBtn = document.createElement('button');
+      retryBtn.className = 'btn-secondary';
+      retryBtn.textContent = `Retry failed (${failed})`;
+      retryBtn.addEventListener('click', () => batchAction(job.request_id, 'retry', pdfSel.value));
+
+      const signBtn = document.createElement('button');
+      signBtn.className = 'btn-success';
+      signBtn.textContent = `Sign & save (${done})`;
+      signBtn.addEventListener('click', () => batchAction(job.request_id, 'finalize'));
+
+      actions.append(pdfWrap, retryBtn, signBtn);
+    } else if (job.status === 'done') {
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'btn-success';
+      dlBtn.textContent = 'Download record + receipt';
+      dlBtn.title = 'Saves the two files you publish, the batch record with every answer in it and the receipt with its signature.';
+      dlBtn.addEventListener('click', async () => {
+        try {
+          const res  = await apiFetch(`/api/job/${encodeURIComponent(job.request_id)}/download`);
+          const data = await res.json();
+          if (!res.ok) { alert(data.detail || 'Download failed'); return; }
+          await downloadPair(data.request_id, data.record, data.receipt);
+        } catch (e) { alert('Download failed: ' + e); }
+      });
+      actions.append(dlBtn);
+    }
+
+    // Failures summary — always visible above the full list when there are failures
+    const HTTP_MEANINGS = {
+      400: 'The request was rejected. Usually the input is too long, or a PDF could not be read.',
+      401: 'Your API key is missing or invalid.',
+      402: 'Your account is out of credits.',
+      403: 'Access denied. Your account may be suspended.',
+      404: 'That model ID does not exist on OpenRouter.',
+      429: 'Rate limited by OpenRouter. We retried three times and it still failed.',
+      500: 'OpenRouter had a server error. We retried three times.',
+      502: 'The model was unreachable. We retried three times.',
+      503: 'The model was temporarily down. We retried three times.',
+      504: 'The model took too long to respond. We retried three times.',
+    };
+    const failuresEl = document.getElementById('batchFailures');
+    const failedItems = (job.items || []).filter(it => it.status === 'failed');
+    if (failedItems.length > 0) {
+      failuresEl.style.display = '';
+      failuresEl.innerHTML =
+        `<div style="border:1px solid #f5c6cb;border-radius:6px;background:#fff5f5;padding:0.9rem 1rem;">` +
+        `<strong style="color:#c0392b;">Failed items (${failedItems.length})</strong>` +
+        `<ul style="margin:0.5rem 0 0 1.1rem;padding:0;font-size:0.88rem;color:#444;">` +
+        failedItems.map(it => {
+          const code = it.http_status;
+          const rawMsg = it.error_message || 'unknown error';
+          const aborted = /aborted|cancelled by user/i.test(rawMsg);
+          const pdfParse = /parse|file_data|pdf/i.test(rawMsg) && !aborted;
+          const italic = 'color:#888;font-style:italic;';
+          let codeTag, meaning;
+          if (aborted) {
+            codeTag = `<code style="color:#888;">[not run]</code> `;
+            meaning = `<span style="${italic}">: this item did not run because the batch was cancelled. Use "Retry failed" to run it.</span>`;
+          } else if (pdfParse) {
+            codeTag = `<code style="color:#c0392b;">[PDF]</code> `;
+            meaning = `<span style="${italic}">: the free readers could not open this PDF. Switch <strong>PDF method</strong> to <strong>Mistral OCR</strong> or <strong>Local text extraction</strong>, then hit "Retry failed".</span>`;
+          } else if (!code) {
+            codeTag = `<code style="color:#c0392b;">[network error]</code> `;
+            meaning = `<span style="${italic}">: a network error interrupted this request, and three retries did not help. Use "Retry failed" to try again.</span>`;
+          } else {
+            codeTag = `<code style="color:#c0392b;">[${code}]</code> `;
+            meaning = HTTP_MEANINGS[code]
+              ? `<span style="${italic}">: ${HTTP_MEANINGS[code]}</span>`
+              : `<span style="${italic}">: unexpected ${code >= 500 ? 'server' : 'client'} error</span>`;
+          }
+          const shown = aborted ? 'Cancelled before it ran' : rawMsg;
+          const brief = escapeHtml(shown.slice(0, 160)) + (shown.length > 160 ? '…' : '');
+          // Long provider errors get an expandable block with the untouched text.
+          const full = shown.length > 160
+            ? `<details style="margin-top:0.25rem;">` +
+              `<summary style="cursor:pointer;color:#4a7cdc;font-size:0.82rem;">Show full error</summary>` +
+              `<pre style="white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #eee;` +
+              `border-radius:4px;padding:0.5rem;margin:0.3rem 0 0;font-size:0.78rem;color:#333;` +
+              `max-height:14rem;overflow:auto;">${escapeHtml(shown)}</pre></details>`
+            : '';
+          return `<li style="margin-bottom:0.4rem;">` +
+            `<strong>${escapeHtml(it.custom_id)}</strong> ${codeTag}${brief}${meaning}${full}</li>`;
+        }).join('') +
+        `</ul></div>`;
+    } else {
+      failuresEl.style.display = 'none';
+      failuresEl.innerHTML = '';
+    }
+
+    // Per-item list
+    const itemsEl = document.getElementById('batchItems');
+    itemsEl.innerHTML = '';
+    for (const it of (job.items || [])) {
+      const row = document.createElement('div');
+      row.className = 'log-entry';
+
+      const tag = `<span class="status-tag status-${it.status}">${it.status}</span>`;
+      let detail = '';
+      if (it.status === 'done') {
+        const u = it.usage || {};
+        const cost = u.cost != null ? ` · $${u.cost.toFixed(6)}` : '';
+        const tok  = u.total_tokens != null ? `<span class="usage-badge">${u.total_tokens} tokens${cost}</span>` : '';
+        const snip = it.output_snippet || '';
+        const ell  = snip.length >= 500 ? '…' : '';
+        detail =
+          `<div class="log-entry-prompt">${escapeHtml(snip)}${ell}</div>` +
+          `<div class="log-entry-hash"><span class="hash-label">SHA-256:</span>` +
+          `<span class="mono">${escapeHtml(it.hash || '')}</span> ${tok}</div>`;
+      } else if (it.status === 'failed') {
+        const code = it.http_status ? `[${it.http_status}] ` : '';
+        detail = `<div class="log-entry-prompt status-failed">${escapeHtml(code + (it.error_message || 'failed'))}</div>`;
+      }
+
+      row.innerHTML =
+        `<div class="log-entry-header">` +
+          `<div class="log-entry-meta"><strong>${escapeHtml(it.custom_id)}</strong> &nbsp;·&nbsp; ${escapeHtml(it.model || '')}</div>` +
+          tag +
+        `</div>` + detail;
+      itemsEl.appendChild(row);
+    }
+  }
+
+  // ── Downloads (single) ──────────────────────────────────────────────────────
+  document.getElementById('downloadRecordBtn').addEventListener('click', () => {
+    if (!lastRecord) return;
+    triggerDownload(`${fileStem(lastRecord, lastRecord.request_id)}_record.json`, JSON.stringify(lastRecord, null, 2));
+  });
+  document.getElementById('downloadReceiptBtn').addEventListener('click', () => {
+    if (!lastReceipt) return;
+    triggerDownload(`${fileStem(lastRecord, lastReceipt.request_id)}_receipt.json`, JSON.stringify(lastReceipt, null, 2));
+  });
+
+  // Save a JSON string as a file. This used to click a detached link and revoke its URL
+  // straight away, which browsers are free to cancel. downloadBlob keeps the link in the
+  // page and the URL alive long enough for the download to start.
+  function triggerDownload(filename, text) {
+    downloadBlob(new Blob([text], { type: 'application/json' }), filename);
+  }
+
+  // Save a record and its receipt together. Two downloads fired in the same instant get
+  // collapsed by Chrome into just the last one, which is why only the receipt arrived.
+  // A short gap puts them in separate turns so both go through.
+  async function downloadPair(id, record, receipt) {
+    const stem = fileStem(record, id);
+    triggerDownload(`${stem}_record.json`, JSON.stringify(record, null, 2));
+    await new Promise(r => setTimeout(r, 400));
+    triggerDownload(`${stem}_receipt.json`, JSON.stringify(receipt || {}, null, 2));
+  }
+
+  // What a downloaded file is called: the run's batch, query, or merge name, so the
+  // files say what they are, or the request id when the run has no name. Same rule as
+  // the CLI's _safe_name, so a run downloaded either way gets the same filenames.
+  function fileStem(record, fallbackId) {
+    const r = record || {};
+    const name = (r.batch_name || r.query_name || r.merge_name || '').trim()
+      .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+    return name || fallbackId || 'record';
+  }
+
+  // ── Check a job by ID ─────────────────────────────────────────────────────
+  // Accepts a Request ID OR a batch name; the server resolves either to one job.
+  // Open one job and show only that job. `statusEl` is the line in whichever tab you
+  // opened it from, so Check a Job and My Jobs each report in their own place.
+  async function loadJob(identifier, statusEl) {
+    _openStatusEl = statusEl || document.getElementById('resumeResult');
+    if (!identifier) { openStatus('error', 'Enter a Request ID or a name first.'); return; }
+
+    // Opening a job takes over the one result area, so your own run stops being
+    // checked. Say so on its banner rather than leaving it saying Checking forever.
+    if (_activeJobId && _activeJobId === _ownRunId && _activeJobId !== identifier) {
+      document.getElementById('pollStatus').textContent =
+        'Paused while you look at another job. Open this one again from Check a Job or My Jobs to see the result.';
+    }
+
+    // Kill any poll timer from a previously-opened job FIRST, and clear the active
+    // marker so an already-in-flight poll for the old job is dropped when it returns.
+    stopPolling();
+    _activeJobId = null;
+    openStatus('pending', 'Loading…');
+
+    try {
+      const res = await apiFetch(`/api/resolve-job?q=${encodeURIComponent(identifier)}`);
+      const job = await readResponse(res);
+
+      if (!res.ok) {
+        showOnlyResult(null);   // nothing below should look like the job you asked for
+        openStatus('error', errorMessage(res, job));
+        return;
+      }
+
+      const jobId = job.request_id;                  // resolved id (identifier may have been a name)
+      _activeJobId = jobId;
+      document.getElementById('resumeJobId').value = jobId;
+
+      // A finished job's panel says everything, so the status line steps aside rather
+      // than repeating it. It only stays for something still running or a failure.
+      if (job.type === 'merged') {
+        openStatus(null);
+        renderMergedJob(job.record, job.receipt, job);
+        mergedJobPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+
+      if (job.type === 'batch') {
+        openStatus(null);        // the Results panel shows the batch's own progress
+        renderBatchOutput(job);
+        batchResultsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (job.status === 'pending' || job.status === 'running') startPolling(jobId);
+        return;
+      }
+
+      if (job.status === 'done') {
+        openStatus(null);
+        renderOutput(job.record, job.receipt, job.output);
+        outputPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (job.status === 'pending' || job.status === 'running') {
+        showOnlyResult(null);
+        const elapsed = Math.round((Date.now() - new Date(job.created_at).getTime()) / 1000);
+        openStatus('pending', `Still running. It started ${elapsed}s ago on ${job.model}, and the result will appear below as soon as it finishes.`);
+        startPolling(jobId);
+      } else if (job.status === 'error') {
+        showOnlyResult(null);
+        const who = job.query_name ? `“${job.query_name}” ` : '';
+        openStatus('error', errorDetails(job.error || 'unknown error', `Job ${who}failed`));
+      }
+    } catch (err) {
+      openStatus('error', 'Could not reach the server.');
+    }
+  }
+
+  document.getElementById('checkJobBtn').addEventListener('click', () => {
+    loadJob(document.getElementById('resumeJobId').value.trim());
+  });
+
+  // ── My Jobs (list every job under a researcher id) ────────────────────────
+  const JOB_STATUS_STYLE = {
+    pending:           ['#2a5aaa', '#eef4ff', '#b3d0ff', 'running'],
+    running:           ['#2a5aaa', '#eef4ff', '#b3d0ff', 'running'],
+    awaiting_finalize: ['#b9770e', '#fff7e6', '#f3d28a', 'needs finalize'],
+    done:              ['#27ae60', '#f0fff4', '#a8e6c0', 'done'],
+    error:             ['#c0392b', '#fff0f0', '#f0b3b3', 'error'],
+  };
+
+  // opts.selectable renders a checkbox instead of the Open button, for the Merge tab.
+  // Everything else about a row is identical, so the two lists cannot drift apart.
+  function renderJobList(jobs, listEl, opts = {}) {
+    listEl.innerHTML = '';
+    for (const j of jobs) {
+      const [fg, bg, bd, label] = JOB_STATUS_STYLE[j.status] || ['#555', '#f3f3f3', '#ddd', j.status || '?'];
+      const row = document.createElement('div');
+      row.style.cssText = `display:flex;align-items:center;gap:0.75rem;padding:0.6rem 0.8rem;border:1px solid #e3e3e3;border-radius:6px;margin-bottom:0.5rem;background:#fff;`;
+
+      const badge = `<span style="flex:0 0 auto;font-size:0.72rem;font-weight:600;color:${fg};background:${bg};border:1px solid ${bd};border-radius:10px;padding:0.12rem 0.5rem;">${label}</span>`;
+
+      const when = j.created_at ? new Date(j.created_at).toLocaleString() : '—';
+      // Lead with the name the researcher gave it, else fall back to a generic title.
+      const givenName = j.batch_name || j.query_name || j.merge_name;
+      const GENERIC = { batch: 'Batch', merged: 'Merge', single: 'Single query' };
+      const title = givenName ? escapeHtml(givenName) : (GENERIC[j.type] || 'Run');
+      let detail;
+      if (j.type === 'batch') {
+        detail = `${j.completed ?? 0}/${j.requested_count ?? '?'} done${j.failed ? `, ${j.failed} failed` : ''}` +
+                 (j.model ? ` · ${escapeHtml(j.model)}` : '');
+      } else if (j.type === 'merged') {
+        detail = `${j.source_count ?? '?'} source(s) · ${j.item_count ?? '?'} request(s)`;
+      } else {
+        detail = `${escapeHtml(j.model || '')}` + (j.prompt_snippet ? ` · “${escapeHtml(j.prompt_snippet)}”` : '');
+      }
+
+      const mid = document.createElement('div');
+      mid.style.cssText = 'flex:1 1 auto;min-width:0;';
+      mid.innerHTML = `<div style="font-size:0.9rem;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${badge} <strong>${title}</strong> <span style="color:#777;">· ${detail}</span></div>` +
+        `<div style="font-size:0.75rem;color:#999;margin-top:0.2rem;">${j.request_id ? `<code>${escapeHtml(j.request_id)}</code>` : '<em>no request id</em>'} · ${when}</div>`;
+
+      if (opts.selectable) {
+        // Only a finished run carries a signature, so only a finished run can be merged.
+        // Unmergeable ones stay visible but disabled — hiding them would read as data loss.
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'merge-pick';
+        box.value = j.request_id || '';
+        box.style.cssText = 'flex:0 0 auto;width:1.1rem;height:1.1rem;cursor:pointer;';
+        if (!j.request_id) {
+          box.disabled = true;
+          box.title = 'This batch was saved before request IDs were tracked, so upload its files below instead.';
+        } else if (j.status !== 'done') {
+          box.disabled = true;
+          box.title = `This run is ${j.status}, not finished, so it has no signature to merge yet.`;
+        }
+        if (box.disabled) row.style.opacity = '0.55';
+        row.prepend(box);
+        row.append(mid);
+      } else {
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn-secondary';
+        openBtn.style.cssText = 'flex:0 0 auto;padding:0.3rem 0.8rem;font-size:0.82rem;';
+        openBtn.textContent = 'Open';
+        if (j.request_id) openBtn.addEventListener('click', () => loadJob(j.request_id, document.getElementById('myJobsStatus')));
+        else { openBtn.disabled = true; openBtn.title = 'This batch was saved before request IDs were tracked, so it cannot be opened here.'; }
+        row.append(mid, openBtn);
+      }
+      listEl.append(row);
+    }
+  }
+
+  document.getElementById('myJobsBtn').addEventListener('click', async () => {
+    const listEl = document.getElementById('myJobsList');
+    _openStatusEl = document.getElementById('myJobsStatus');
+    openStatus(null);
+    clearOpenedResult();
+    listEl.innerHTML = '<p class="empty-log">Loading…</p>';
+    try {
+      const res  = await apiFetch('/api/jobs');
+      const jobs = await res.json();
+      if (!res.ok) { listEl.innerHTML = `<p class="empty-log">${escapeHtml(jobs.detail || ('Error ' + res.status))}</p>`; return; }
+      if (!jobs.length) { listEl.innerHTML = '<p class="empty-log">You have no jobs yet.</p>'; return; }
+      renderJobList(jobs, listEl);
+    } catch (err) {
+      listEl.innerHTML = '<p class="empty-log">Could not reach the server.</p>';
+    }
+  });
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  function escapeHtml(str = '') {
+    return String(str)
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;');
+  }
+
+  // ── Top-level tabs ────────────────────────────────────────────────────────
+  const tabButtons = document.querySelectorAll('.tab-btn');
+  const tabPanelMap = {
+    new:    document.getElementById('tab-new'),
+    check:  document.getElementById('tab-check'),
+    myjobs: document.getElementById('tab-myjobs'),
+    merge:  document.getElementById('tab-merge'),
+  };
+  function showTab(name) {
+    tabButtons.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    for (const key in tabPanelMap) tabPanelMap[key].classList.toggle('active', key === name);
+  }
+  tabButtons.forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+  // ── Signing in ────────────────────────────────────────────────────────────────
+  // Everything on the server is per researcher, so every /api call carries the session
+  // token from signing in. A Researcher ID that doesn't exist yet is created here with a
+  // recovery email, confirmed by an emailed code. A forgotten password is reset the same
+  // way. The token is kept in this browser until Sign out.
+  let sessionToken = stored('provenanceSession');
+  let currentResearcher = stored('provenanceResearcher');
+
+  async function apiFetch(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
+    const res = await fetch(url, Object.assign({}, opts, { headers }));
+    if (res.status === 401 && sessionToken) {
+      showSignedOut('Your sign-in has expired. Sign in again.');
+    }
+    return res;
+  }
+
+  function showSignedIn(rid, token) {
+    sessionToken = token; currentResearcher = rid;
+    try { localStorage.setItem('provenanceSession', token); localStorage.setItem('provenanceResearcher', rid); } catch (e) {}
+    document.getElementById('signedInAs').textContent = rid;
+    document.body.classList.remove('signed-out');
+    authReset();
+  }
+
+  function showSignedOut(message) {
+    sessionToken = ''; currentResearcher = '';
+    try { localStorage.removeItem('provenanceSession'); localStorage.removeItem('provenanceResearcher'); } catch (e) {}
+    stopPolling();
+    showOnlyResult(null);
+    document.getElementById('myJobsList').innerHTML = '';
+    mergeJobsList.innerHTML = '';
+    document.body.classList.add('signed-out');
+    authSetMode('signin');
+    if (message) setStatusOn(authStatusEl, 'error', message);
+  }
+
+  const authStatusEl = document.getElementById('authStatus');
+  const authIdEl = document.getElementById('authId');
+  const authPwEl = document.getElementById('authPassword');
+  const authPw2El = document.getElementById('authPassword2');
+  const authEmailEl = document.getElementById('authEmail');
+  const authCodeEl = document.getElementById('authCode');
+  const authBtn = document.getElementById('authBtn');
+  // signin, then for a new ID: new (email + confirm) -> newcode, or for a forgotten
+  // password: resetcode (code + new password twice).
+  let authMode = 'signin';
+
+  function authSetMode(mode) {
+    authMode = mode;
+    const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
+    show('authNewFields', mode === 'new' || mode === 'newcode' || mode === 'resetcode');
+    show('authCodeField', mode === 'newcode' || mode === 'resetcode');
+    show('authForgotLink', mode === 'signin');
+    show('authBackLink', mode !== 'signin');
+    document.getElementById('authEmail').parentElement.style.display = (mode === 'resetcode') ? 'none' : '';
+    document.getElementById('authPasswordLabel').textContent = mode === 'resetcode' ? 'New password' : 'Password';
+    authPwEl.autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
+    authIdEl.readOnly = mode === 'newcode' || mode === 'resetcode';
+    document.getElementById('authTitle').textContent =
+      { signin: 'Sign In', new: 'Create a Researcher ID', newcode: 'Create a Researcher ID',
+        resetcode: 'Reset Your Password' }[mode];
+    authBtn.textContent =
+      { signin: 'Sign In', new: 'Send Code', newcode: 'Create Researcher ID',
+        resetcode: 'Reset Password' }[mode];
+    if (mode === 'signin') authCodeEl.value = '';
+  }
+
+  function authReset() {
+    authPwEl.value = ''; authPw2El.value = ''; authCodeEl.value = '';
+    clearStatusOn(authStatusEl);
+    authSetMode('signin');
+  }
+
+  async function authPost(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                   body: JSON.stringify(body) });
+    return [res, await readResponse(res)];
+  }
+
+  function checkNewPassword() {
+    if (authPwEl.value.length < 8) return 'Passwords need at least 8 characters.';
+    if (authPwEl.value !== authPw2El.value) return "The two passwords don't match.";
+    return null;
+  }
+
+  authBtn.addEventListener('click', async () => {
+    const rid = authIdEl.value.trim();
+    clearStatusOn(authStatusEl);
+    if (!rid) { setStatusOn(authStatusEl, 'error', 'Please enter your Researcher ID.'); return; }
+    authBtn.disabled = true;
+    try {
+      if (authMode === 'signin') {
+        if (!authPwEl.value) { setStatusOn(authStatusEl, 'error', 'Please enter your password.'); return; }
+        const res = await fetch(`/api/account/exists?researcher_id=${encodeURIComponent(rid)}`);
+        const info = await readResponse(res);
+        if (!res.ok) { setStatusOn(authStatusEl, 'error', errorMessage(res, info)); return; }
+        if (!info.exists) {
+          authSetMode('new');
+          setStatusOn(authStatusEl, 'info', `There's no Researcher ID called ${rid} yet. To create it, type ` +
+            'your password again and add a recovery email, then click Send Code.');
+          authPw2El.focus();
+          return;
+        }
+        const [r2, out] = await authPost('/api/login', { researcher_id: rid, password: authPwEl.value });
+        if (!r2.ok) { setStatusOn(authStatusEl, 'error', errorMessage(r2, out)); return; }
+        showSignedIn(out.researcher_id, out.token);
+      } else if (authMode === 'new') {
+        const problem = checkNewPassword();
+        if (problem) { setStatusOn(authStatusEl, 'error', problem); return; }
+        const [res, out] = await authPost('/api/account/code',
+          { researcher_id: rid, purpose: 'create', email: authEmailEl.value.trim() });
+        if (!res.ok) { setStatusOn(authStatusEl, 'error', errorMessage(res, out)); return; }
+        authSetMode('newcode');
+        setStatusOn(authStatusEl, 'info', `We sent a 6 digit code to ${out.sent_to}. Enter it below. ` +
+          "It works for 10 minutes. If it hasn't arrived in a minute or two, check your spam folder.");
+        authCodeEl.focus();
+      } else if (authMode === 'newcode') {
+        const problem = checkNewPassword();
+        if (problem) { setStatusOn(authStatusEl, 'error', problem); return; }
+        const [res, out] = await authPost('/api/account/create', { researcher_id: rid,
+          email: authEmailEl.value.trim(), password: authPwEl.value, code: authCodeEl.value.trim() });
+        if (!res.ok) { setStatusOn(authStatusEl, 'error', errorMessage(res, out)); return; }
+        showSignedIn(out.researcher_id, out.token);
+      } else if (authMode === 'resetcode') {
+        const problem = checkNewPassword();
+        if (problem) { setStatusOn(authStatusEl, 'error', problem); return; }
+        const [res, out] = await authPost('/api/account/reset',
+          { researcher_id: rid, password: authPwEl.value, code: authCodeEl.value.trim() });
+        if (!res.ok) { setStatusOn(authStatusEl, 'error', errorMessage(res, out)); return; }
+        showSignedIn(out.researcher_id, out.token);
+      }
+    } catch (e) {
+      setStatusOn(authStatusEl, 'error', 'Could not reach the server.');
+    } finally {
+      authBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('authForgotLink').addEventListener('click', async () => {
+    const rid = authIdEl.value.trim();
+    clearStatusOn(authStatusEl);
+    if (!rid) { setStatusOn(authStatusEl, 'error', 'Enter your Researcher ID first, then click Forgot password.'); return; }
+    try {
+      const [res, out] = await authPost('/api/account/code', { researcher_id: rid, purpose: 'reset' });
+      if (!res.ok) { setStatusOn(authStatusEl, 'error', errorMessage(res, out)); return; }
+      authPwEl.value = ''; authPw2El.value = '';
+      authSetMode('resetcode');
+      setStatusOn(authStatusEl, 'info', `We sent a 6 digit code to ${out.sent_to}. Enter it below ` +
+        'with a new password. It works for 10 minutes.');
+      authCodeEl.focus();
+    } catch (e) {
+      setStatusOn(authStatusEl, 'error', 'Could not reach the server.');
+    }
+  });
+  document.getElementById('authBackLink').addEventListener('click', () => authReset());
+  authIdEl.addEventListener('input', () => { if (authMode === 'new') authSetMode('signin'); });
+  for (const el of [authIdEl, authPwEl, authPw2El, authEmailEl, authCodeEl]) {
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') authBtn.click(); });
+  }
+
+  document.getElementById('signOutLink').addEventListener('click', async e => {
+    e.preventDefault();
+    try { await apiFetch('/api/logout', { method: 'POST' }); } catch (err) {}
+    showSignedOut();
+  });
+
+  // On load, a saved sign-in is used straight away and then checked with the server.
+  // The old Researcher ID box is gone, but whatever was typed there fills the sign-in box.
+  authIdEl.value = currentResearcher || stored('researcherId');
+  if (sessionToken && currentResearcher) {
+    showSignedIn(currentResearcher, sessionToken);
+    apiFetch('/api/whoami').catch(() => {});
+  } else {
+    showSignedOut();
+  }
+
+  // ── Init ────────────────────────────────────────────────────────────────────
+  showTab('new');
+  workflowModeEl.dispatchEvent(new Event('change'));
+  updateBatchSummary();
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "llm-provenance",
+  "version": "1.0.0",
+  "description": "Make LLM API calls through VOUCH for LLM Evaluations, so every call whose output is used in the results is signed and can be verified.",
+  "author": { "name": "Vishisht Rao, Lujo Bauer, Nihar B. Shah" },
+  "homepage": "https://tutorial.data-provenance.net",
+  "repository": "https://github.com/Vishisht-rao/vouch-for-your-data",
+  "license": "MIT"
+}

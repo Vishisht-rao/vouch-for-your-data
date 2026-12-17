@@ -1,0 +1,14 @@
+{
+  "name": "vouch",
+  "owner": {
+    "name": "Vishisht Rao"
+  },
+  "description": "VOUCH (Verified Observation Under Cryptographic Hashing) plugins for AI coding agents.",
+  "plugins": [
+    {
+      "name": "llm-provenance",
+      "source": "./agent_skill",
+      "description": "Make LLM API calls through VOUCH for LLM Evaluations, so every call whose output is used in the results is signed and can be verified."
+    }
+  ]
+}

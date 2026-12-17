@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+httpx
+pydantic
+cryptography>=48
+pypdf
+python-multipart
+# Emailing sign-up and password-reset codes (accounts.py)
+google-api-python-client
+google-auth

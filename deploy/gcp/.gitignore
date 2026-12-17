@@ -1,0 +1,3 @@
+# The live tunnel config is machine-specific (your tunnel UUID + domain) — keep it on
+# the VM only, never in git. Start from cloudflared/config.example.yml.
+cloudflared/config.yml

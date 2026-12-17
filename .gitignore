@@ -1,0 +1,27 @@
+# Secrets: never commit these
+*_sk.mldsa87
+description.txt
+token.json
+gmail_token.json
+credentials.json
+.env
+*.pem
+
+# Data the services write
+llm_witness/logs/
+llm_witness/files/
+llm_witness/merged_outputs/
+survey_witness/outputs/
+deploy/gcp/cloudflared/config.yml
+
+# Python and OS
+venv/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Datasets rebuilt by user_study/llm_projects/download_datasets.py
+user_study/llm_projects/arxiv_classification_test/
+user_study/llm_projects/movie_sentiment_test/
+user_study/llm_projects/.cache/

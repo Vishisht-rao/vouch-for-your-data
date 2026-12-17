@@ -1,0 +1,9 @@
+dash
+dash-bootstrap-components
+cryptography>=48
+gunicorn
+# Collecting responses from the logging inbox (pipeline.py)
+google-api-python-client
+google-auth-oauthlib
+beautifulsoup4
+requests

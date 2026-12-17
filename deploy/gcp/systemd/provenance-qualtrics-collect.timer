@@ -1,0 +1,11 @@
+# Runs provenance-qualtrics-collect.service every 5 minutes.
+# Check it: systemctl list-timers provenance-qualtrics-collect
+[Unit]
+Description=Collect Qualtrics responses every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
