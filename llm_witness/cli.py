@@ -98,8 +98,10 @@ def _credentials(args):
 # back: reads, and the actions that do nothing new the second time (an upload part is
 # stored once, signing a signed batch just returns it). Submitting a batch or a prompt
 # is not here, since sending it twice could run it twice.
+# Asking for a sign-in code again is safe too: if the first request did arrive, the server
+# answers that a code was just sent.
 _SAFE_TO_RESEND = re.compile(r"^/api/(login|whoami|check-key|batch-uploads|account/exists|"
-                             r"batch/[^/]+/(finalize|cancel))$")
+                             r"account/code|batch/[^/]+/(finalize|cancel))$")
 _RESEND_WAITS = [2, 5, 10, 20, 30]
 
 
