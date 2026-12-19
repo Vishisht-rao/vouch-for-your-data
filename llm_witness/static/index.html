@@ -1689,6 +1689,16 @@
 
     if (!modelIsUsable(model.trim())) return;   // typo guard, with its own override
 
+    // A single prompt carries its files inside one request, which the connection caps at
+    // 100 MB (about 70 MB of files once encoded). Say so before sending, with a way out.
+    const encoded = attachedFiles.reduce((a, f) => a + (f.data_b64 || '').length, 0);
+    if (encoded > 95e6) {
+      setStatus('error', `These files add up to about ${Math.round(encoded * 0.75 / 1e6)} MB, and a single ` +
+        'prompt can carry about 70 MB of files. For bigger files use Batch, which uploads files in parts: ' +
+        'choose "Same prompt for every file", or a JSONL with one line. Nothing was sent.');
+      return;
+    }
+
     const query_name = document.getElementById('queryName').value.trim();
     const pdf_mode   = document.getElementById('singlePdfMode').value || 'auto';
 

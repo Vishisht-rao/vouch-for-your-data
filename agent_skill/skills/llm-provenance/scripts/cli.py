@@ -630,6 +630,15 @@ def cmd_query(args):
     if not prompt or not prompt.strip():
         _die("a prompt is required — pass --prompt, --prompt-file FILE, or --prompt-file - (stdin)")
     _check_models({args.model})
+    paths = _expand_paths(args.files)
+    total = sum(os.path.getsize(p) for p in paths)
+    if total > 70 * 1024 * 1024:
+        # A single prompt carries its files inside one request, which the connection caps
+        # at 100 MB (about 70 MB of files once encoded). Batches upload in parts.
+        _die(f"These files add up to {total / 1e6:,.0f} MB, and a single prompt can carry about "
+             f"70 MB of files. For bigger files use a batch, which uploads in parts, for example:\n"
+             f"  {PROG} batch --prompt \"...\" --files {' '.join(args.files)} --model {args.model}\n"
+             f"Nothing was sent.")
 
     body = {
         "api_key": api_key,
@@ -637,7 +646,7 @@ def cmd_query(args):
         "model": args.model,
         "model_params": _model_params(args),
         "prompt": prompt,
-        "files": [_file_attachment(p) for p in _expand_paths(args.files)],
+        "files": [_file_attachment(p) for p in paths],
         "pdf_mode": getattr(args, "pdf_mode", "auto"),
         "query_name": args.query_name or "",
     }
