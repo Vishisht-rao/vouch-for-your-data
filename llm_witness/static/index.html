@@ -1892,6 +1892,14 @@
     }
   }
 
+  // Closing or reloading the tab while files are going up, or a merge is running, used to
+  // drop the work without a word. These buttons are disabled exactly while that happens.
+  window.addEventListener('beforeunload', e => {
+    const busy = ['submitBatchBtn', 'submitBtn', 'mergeBtn']
+      .some(id => { const b = document.getElementById(id); return b && b.disabled; });
+    if (busy) { e.preventDefault(); e.returnValue = ''; }
+  });
+
   // ── Copy request ID button ────────────────────────────────────────────────
   document.getElementById('copyJobIdBtn').addEventListener('click', () => {
     const val = document.getElementById('currentJobId').textContent;
