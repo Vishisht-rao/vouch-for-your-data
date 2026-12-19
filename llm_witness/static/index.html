@@ -1066,6 +1066,49 @@
     }
     return session;
   }
+  // How the server matches a line's file name to a file: ignoring case, and treating an
+  // accented letter the same whether it is stored as one character or two (macOS often
+  // stores the two-character form).
+  const nameKey = n => String(n).split(/[\\/]/).pop().normalize('NFC').toLowerCase();
+
+  async function checkJsonlBeforeUpload(file, files) {
+    // Returns an error message to show, or '' when the JSONL is fine to send.
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    } catch (e) {
+      return 'The JSONL is not saved as UTF-8 (it has characters in another encoding, which Excel ' +
+             'and some Windows editors use). Save it as UTF-8 and submit again. Nothing was uploaded.';
+    }
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);       // Excel's byte-order mark is fine
+    const have = new Set(files.map(f => nameKey(f.name)));
+    const badJson = [], missing = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim()) continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch (e) { badJson.push(i + 1); continue; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { badJson.push(i + 1); continue; }
+      for (const ref of (obj.files || [])) {
+        if (!have.has(nameKey(ref))) missing.push(`line ${i + 1}${obj.custom_id ? ` (${obj.custom_id})` : ''}: ${ref}`);
+      }
+    }
+    if (badJson.length) {
+      return `${badJson.length.toLocaleString()} line(s) of the JSONL are not valid JSON objects ` +
+             `(first: line ${badJson.slice(0, 3).join(', ')}). Each line must be one JSON object, like ` +
+             `{"custom_id": "q1", "prompt": "Summarize this.", "files": ["paper1.pdf"]}. A CSV or ` +
+             `spreadsheet export won't work as it is. Nothing was uploaded.`;
+    }
+    if (missing.length) {
+      return `${missing.length.toLocaleString()} file name(s) in the JSONL match none of the attached files, ` +
+             `so nothing was uploaded. ${missing.slice(0, 3).join('; ')}` +
+             `${missing.length > 3 ? ` and ${(missing.length - 3).toLocaleString()} more` : ''}. ` +
+             `Check the spelling, or attach the missing files.`;
+    }
+    return '';
+  }
+
   function hideJobBanner() { document.getElementById('jobBanner').style.display = 'none'; }
 
   // ── Last run summary ───────────────────────────────────────────────────────
@@ -1684,6 +1727,18 @@
     submitBatchBtn.disabled = true;
     stopPolling();
     setStatus('loading', 'Preparing batch…');
+    if (mode === 'jsonl') {
+      // Check the JSONL against the attached files here, before anything is uploaded:
+      // otherwise one misspelled file name shows up only after every file has gone up.
+      setStatus('loading', 'Checking your JSONL against the attached files…');
+      const problem = await checkJsonlBeforeUpload(jsonlFile, batchFiles);
+      if (problem) {
+        setStatus('error', problem);
+        noteRun({ status: 'error', error: problem, hint: 'Nothing was uploaded. Fix the JSONL or the files, then submit again.' });
+        submitBatchBtn.disabled = false;
+        return;
+      }
+    }
     noteRun({ kind: 'batch', name: batch_name, model: modelEl.value.trim(),
               request_id: null, status: 'running', error: null, hint: null });
 
@@ -1954,7 +2009,8 @@
       line = `Running… <strong>${done}/${total}</strong> done${failed ? `, ${failed} failed` : ''}.`;
     } else if (job.status === 'awaiting_finalize') {
       line = `<strong>${done}/${total}</strong> succeeded, <strong>${failed}</strong> failed. ` +
-             `Retry the failures, or sign &amp; save the successful items as one batch.`;
+             `Retry the failures, or sign &amp; save the successful items as one batch.` +
+             (job.error ? `<div style="margin-top:0.3rem;">${escapeHtml(job.error)}</div>` : '');
     } else if (job.status === 'done') {
       line = `Done. Batch <strong>${escapeHtml(job.request_id || '')}</strong> is ` +
              `${job.signed ? 'signed' : 'recorded but not signed'}, with <strong>${done}</strong> ` +

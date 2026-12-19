@@ -50,6 +50,7 @@ import mimetypes
 import os
 import re
 import sys
+import unicodedata
 import time
 
 import httpx
@@ -194,13 +195,58 @@ def _expand_paths(paths):
     return out
 
 
+def _name_key(name):
+    """How the server matches a JSONL line's file name to a file: case-insensitive, and
+    with an accented letter the same whether it is stored as one character or two."""
+    return unicodedata.normalize("NFC", name).lower()
+
+
+def _check_jsonl_before_upload(jsonl_bytes, files):
+    """Check the JSONL here, before anything is uploaded: a typo in one file name used to
+    surface only after every file had gone up, which for a few GB of PDFs is a long wait."""
+    have = {_name_key(os.path.basename(f)) for f in files}
+    bad_json, missing = [], []
+    try:
+        text = jsonl_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        line = jsonl_bytes[:e.start].count(b"\n") + 1
+        _die(f"The JSONL is not saved as UTF-8 (line {line} has a character in another encoding, "
+             f"which Excel and some Windows editors use). Save it as UTF-8 and try again. "
+             f"Nothing was uploaded.")
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as e:
+            bad_json.append(f"line {n}: {e.msg}")
+            continue
+        if not isinstance(obj, dict):
+            bad_json.append(f"line {n}: each line must be a JSON object")
+            continue
+        for ref in obj.get("files") or []:
+            if _name_key(os.path.basename(str(ref))) not in have:
+                missing.append((n, obj.get("custom_id"), str(ref)))
+    if bad_json:
+        _die(f"The JSONL has {len(bad_json):,} line(s) that are not valid JSON, so nothing was "
+             f"uploaded. First: " + "; ".join(bad_json[:3]) + ". Each line must be one JSON "
+             'object, like {"custom_id": "q1", "prompt": "Summarize this.", "files": ["paper1.pdf"]}. '
+             "A CSV or spreadsheet export won't work as it is.")
+    if missing:
+        shown = "\n".join(f"  line {n}{f' ({cid})' if cid else ''}: {ref}" for n, cid, ref in missing[:5])
+        more = f"\n  …and {len(missing) - 5:,} more" if len(missing) > 5 else ""
+        _die(f"{len(missing):,} file name(s) in the JSONL match none of the files you gave, so "
+             f"nothing was uploaded:\n{shown}{more}\nCheck the spelling, or add the missing files "
+             f"with --files.")
+
+
 def _refuse_same_names(files):
     """A batch matches files by name alone, so two different files with the same name
     (papers/paper1.pdf and drafts/paper1.pdf) can't go in one batch. Catch it here, with
     both paths in the message, rather than after uploading everything."""
     by_name = {}
     for f in files:
-        key = os.path.basename(f).lower()
+        key = _name_key(os.path.basename(f))
         if key in by_name:
             _die(f"{by_name[key]} and {f} have the same name. A batch matches files by name, "
                  f"so rename one of them and try again.")
@@ -577,6 +623,7 @@ def cmd_batch(args):
         with open(args.jsonl, "rb") as f:
             jsonl_bytes = f.read()
         jsonl_name = os.path.basename(args.jsonl)
+        _check_jsonl_before_upload(jsonl_bytes, files)
     else:
         # "same prompt for every file" helper mode
         prompt = _read_prompt(args.prompt, args.prompt_file)

@@ -29,6 +29,7 @@ then verify authenticity with:
 import asyncio
 import base64
 import collections
+import errno
 import gc
 import hashlib
 import io
@@ -41,6 +42,7 @@ import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 
@@ -72,6 +74,9 @@ STATUS_MAX_FAILED = 500
 # Finished runs leave memory this long after they finish; they reload from disk on demand.
 FINISHED_JOB_TTL = float(os.environ.get("FINISHED_JOB_TTL", "600"))
 DISK_JOB_CACHE_SIZE = 16
+# Uploads are refused, with a plain message, when they would leave less free disk than
+# this. A full disk breaks everything on the machine (sign-ins, other people's batches).
+DISK_RESERVE_BYTES = int(float(os.environ.get("DISK_RESERVE_GB", "2")) * 1024 ** 3)
 
 # PDFs are sent to the model NATIVELY (as a `file` content part). A model that
 # supports native file input (Gemini, Claude, GPT — see input_modalities) reads
@@ -703,6 +708,21 @@ def _safe_filename(name: str) -> str:
     return safe[:120]
 
 
+def _decode_jsonl(data: bytes) -> str:
+    """The JSONL as text. A byte-order mark (Excel adds one) is fine. Text that is not
+    UTF-8 is refused rather than read with its accented letters replaced by '?', since
+    the damaged prompts would then be signed as if they were the researcher's."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        line = data[:e.start].count(b"\n") + 1
+        raise HTTPException(
+            status_code=400,
+            detail=f"The JSONL is not saved as UTF-8 (line {line} has a character in another "
+                   f"encoding, which Excel and some Windows editors use). Save it as UTF-8 "
+                   f"and submit again.")
+
+
 def _parse_jsonl(text: str) -> list[dict]:
     """Parse JSONL; raise HTTPException(400) listing any unparseable line numbers."""
     items, errors = [], []
@@ -964,13 +984,22 @@ async def _spool_upload_to_blob(up: UploadFile, files_dir: str) -> dict | None:
     os.makedirs(files_dir, exist_ok=True)
     hasher = hashlib.sha256()
     tmp = os.path.join(files_dir, f".upload-{uuid.uuid4().hex}.tmp")
-    with open(tmp, "wb") as fh:
-        while True:
-            chunk = await up.read(65536)
-            if not chunk:
-                break
-            hasher.update(chunk)
-            fh.write(chunk)
+    try:
+        with open(tmp, "wb") as fh:
+            while True:
+                chunk = await up.read(65536)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+                fh.write(chunk)
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        if e.errno == errno.ENOSPC:
+            raise DiskFull()
+        raise
     await up.close()   # free the framework's spooled copy as soon as it's on disk
     sha = hasher.hexdigest()
     blob = os.path.join(files_dir, f"{sha}.bin")
@@ -981,11 +1010,43 @@ async def _spool_upload_to_blob(up: UploadFile, files_dir: str) -> dict | None:
     return {"filename": name, "mime_type": mime, "sha256": sha}
 
 
+def _name_key(name: str) -> str:
+    """How a JSONL line's file name is matched to an uploaded file: case-insensitive, and
+    with accented letters in one form. An "é" can be one character or two (macOS often
+    stores the two-character form), and both must match the same file."""
+    return unicodedata.normalize("NFC", name).lower()
+
+
+class DiskFull(Exception):
+    pass
+
+
+_DISK_FULL_MESSAGE = ("The server is nearly out of disk space, so it can't take these files "
+                      "right now. Nothing from this upload was kept. Please tell whoever runs "
+                      "this server, and submit again once they say it's fixed.")
+
+
+def _check_disk(incoming: int) -> None:
+    """Refuse an upload that would leave the disk with less than DISK_RESERVE_BYTES free."""
+    try:
+        free = shutil.disk_usage(LOG_DIR).free
+    except OSError:
+        return
+    if free - max(incoming, 0) < DISK_RESERVE_BYTES:
+        raise DiskFull()
+
+
+def _disk_full(cleanup: str | None = None) -> HTTPException:
+    if cleanup:
+        shutil.rmtree(cleanup, ignore_errors=True)
+    return HTTPException(status_code=507, detail=_DISK_FULL_MESSAGE)
+
+
 def _refuse_name_clash(by_name: dict, ref: dict) -> None:
     """A batch line names its files by filename alone, so two different files with the
     same name (paper1.pdf from two folders, say) can't both be attached: the second
     would silently replace the first. The same file sent twice is harmless."""
-    prev = by_name.get(ref["filename"].lower())
+    prev = by_name.get(_name_key(ref["filename"]))
     if prev is not None and prev.get("sha256") != ref.get("sha256"):
         raise HTTPException(
             status_code=400,
@@ -1256,12 +1317,17 @@ async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index:
         raise HTTPException(status_code=400,
                             detail=f"Part {index + 1} of {name or 'the JSONL'} arrived out of order "
                                    f"(expected part {count + 1}). Submit the batch again.")
-    with open(partial, "ab") as fh:
-        while True:
-            chunk = await up.read(1 << 20)
-            if not chunk:
-                break
-            fh.write(chunk)
+    try:
+        with open(partial, "ab") as fh:
+            while True:
+                chunk = await up.read(1 << 20)
+                if not chunk:
+                    break
+                fh.write(chunk)
+    except OSError as e:
+        if e.errno == errno.ENOSPC:
+            raise DiskFull()
+        raise
     await up.close()
     with open(count_path, "w") as fh:
         fh.write(str(count + 1))
@@ -1364,6 +1430,7 @@ async def batch_uploads(
     piece_index: int = Form(0),
     piece_last: bool = Form(False),
     piece_is_jsonl: bool = Form(False),
+    request: Request = None,
     rid: str = Depends(current_researcher),
 ):
     """Stage a chunk of a large batch's files. Omit upload_session on the first call
@@ -1382,6 +1449,16 @@ async def batch_uploads(
             fh.write(rid)
     sfiles = os.path.join(sdir, "files")
     os.makedirs(sfiles, exist_ok=True)   # also refreshes the session mtime (TTL)
+    try:
+        _check_disk(int(request.headers.get("content-length") or 0) if request else 0)
+        return await _stage_upload(sdir, sfiles, session, files, piece, piece_of, piece_index,
+                                   piece_last, piece_is_jsonl)
+    except DiskFull:
+        raise _disk_full(cleanup=sdir)   # drop the whole half-done upload to free the space
+
+
+async def _stage_upload(sdir, sfiles, session, files, piece, piece_of, piece_index,
+                        piece_last, piece_is_jsonl) -> dict:
     manifest = _load_upload_manifest(sdir)
     added = []
     if piece is not None:
@@ -1391,13 +1468,13 @@ async def batch_uploads(
         ref = await _stage_piece(sdir, sfiles, piece, piece_of, piece_index, piece_last, piece_is_jsonl)
         if ref is not None:
             _refuse_name_clash(manifest, ref)
-            manifest[ref["filename"].lower()] = ref
+            manifest[_name_key(ref["filename"])] = ref
             added.append(ref)
     for up in files:
         ref = await _spool_upload_to_blob(up, sfiles)
         if ref is not None:
             _refuse_name_clash(manifest, ref)
-            manifest[ref["filename"].lower()] = ref
+            manifest[_name_key(ref["filename"])] = ref
             added.append(ref)
     _save_upload_manifest(sdir, manifest)
     _release_memory()   # hand the transient upload buffer back to the OS
@@ -1438,7 +1515,7 @@ async def batch_query(
         if not staged or not os.path.exists(staged):
             raise HTTPException(status_code=400, detail="Please include a JSONL file.")
         raw_bytes = await asyncio.to_thread(lambda: open(staged, "rb").read())
-    raw = raw_bytes.decode("utf-8", errors="replace")
+    raw = _decode_jsonl(raw_bytes)
     del raw_bytes
     # A big JSONL (100,000 lines) takes seconds to parse; doing it on the event loop froze
     # every other request meanwhile, which is how submits ended in Cloudflare 524s.
@@ -1492,7 +1569,7 @@ async def batch_query(
 
         specs[cid] = {"line_index": idx, "prompt": prompt, "model": item_model,
                       "model_params": params, "pdf_mode": pdf_mode,
-                      "_file_names": [os.path.basename(str(f)).lower()
+                      "_file_names": [_name_key(os.path.basename(str(f)))
                                       for f in (line.get("files") or [])]}
         items_status[cid] = {"custom_id": cid, "line_index": idx, "model": item_model,
                              "status": "pending", "record": None, "output": None,
@@ -1517,18 +1594,23 @@ async def batch_query(
             dst = os.path.join(files_dir, f"{ref['sha256']}.bin")
             if os.path.exists(src) and not os.path.exists(dst):
                 os.replace(src, dst)   # same filesystem under LOG_DIR -> atomic move
-            file_map[fname] = ref       # manifest keys are already lower(filename)
+            file_map[_name_key(fname)] = ref   # re-keyed: a session may predate _name_key
         shutil.rmtree(sdir, ignore_errors=True)
     else:
-        for up in files:               # stream each file straight to the blob store
-            ref = await _spool_upload_to_blob(up, files_dir)
-            if ref is not None:
-                try:
-                    _refuse_name_clash(file_map, ref)
-                except HTTPException:
-                    shutil.rmtree(batch_dir, ignore_errors=True)
-                    raise
-                file_map[ref["filename"].lower()] = ref
+        try:
+            if files:
+                _check_disk(sum(getattr(up, "size", 0) or 0 for up in files))
+            for up in files:               # stream each file straight to the blob store
+                ref = await _spool_upload_to_blob(up, files_dir)
+                if ref is not None:
+                    try:
+                        _refuse_name_clash(file_map, ref)
+                    except HTTPException:
+                        shutil.rmtree(batch_dir, ignore_errors=True)
+                        raise
+                    file_map[_name_key(ref["filename"])] = ref
+        except DiskFull:
+            raise _disk_full(cleanup=batch_dir)
     _release_memory()   # hand the ~upload-size transient buffer back to the OS before running
     for cid, spec in specs.items():
         refs = []
@@ -1590,7 +1672,9 @@ async def batch_retry(request_id: str, body: RetryRequest | None = None,
         if not body.api_key.strip():
             raise HTTPException(
                 status_code=400,
-                detail="This batch was recovered after a restart — resend your API key to retry.")
+                detail="The server restarted while this batch was running, so it no longer has your "
+                       "OpenRouter API key (keys are never stored). Enter the key again (the API key "
+                       "box on the page, or OPENROUTER_API_KEY for the command line) and retry.")
         job["_api_key"] = body.api_key
 
     failed_ids = [it["custom_id"] for it in job["items_status"].values()
@@ -1901,7 +1985,7 @@ def _job_from_state(request_id: str, state: dict, batch_dir: str) -> dict:
     _specs (incl. file bytes from files/) so the user can retry. No API key (never stored)."""
     items_status: dict = {}
     specs: dict = {}
-    completed = failed = 0
+    completed = failed = not_run = 0
     for cid, it in state.get("items", {}).items():
         idx = it.get("line_index", 0)
         if it.get("status") == "done":
@@ -1922,6 +2006,8 @@ def _job_from_state(request_id: str, state: dict, batch_dir: str) -> dict:
                 "record": None, "output": None,
             }
             failed += 1
+            if http_status is None and msg.startswith("Not run"):
+                not_run += 1
         # Rebuild the spec so failed / not-run items can be retried. File bytes are loaded
         # per-item at run time (from files/ blobs), not eagerly here, to keep RAM flat.
         specs[cid] = {
@@ -1934,7 +2020,11 @@ def _job_from_state(request_id: str, state: dict, batch_dir: str) -> dict:
         "created_at": state.get("created_at"), "researcher_id": state.get("researcher_id"),
         "batch_name": state.get("batch_name"), "model_default": state.get("model_default"),
         "requested_count": state.get("requested_count", len(items_status)),
-        "completed": completed, "failed": failed, "error": None,
+        "completed": completed, "failed": failed,
+        "error": (f"The server restarted while this batch was running, so {not_run:,} request"
+                  f"{'s' if not_run != 1 else ''} did not run. Retry failed runs them (your API "
+                  f"key is needed again), or sign the {completed:,} finished ones as they are."
+                  if not_run else None),
         "items_status": items_status, "_specs": specs, "_api_key": None,
     }
 
