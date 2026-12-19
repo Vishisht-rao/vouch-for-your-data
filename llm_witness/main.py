@@ -1391,7 +1391,19 @@ async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index:
     partial = os.path.join(sdir, f"{key}.partial")
     have = os.path.getsize(partial) if os.path.exists(partial) else 0
     count_path = partial + ".count"
+    done_path = os.path.join(sdir, f"{key}.done")
     count = int(open(count_path).read()) if os.path.exists(count_path) else 0
+    # A client whose connection dropped before the reply came back sends the same piece
+    # again. Pieces already stored, and a file already joined, are acknowledged as they are.
+    if os.path.exists(done_path) and not os.path.exists(count_path):
+        if index > 0:                      # the last piece again: the file is already joined
+            await up.close()
+            with open(done_path) as fh:
+                return json.load(fh) or None
+        os.remove(done_path)               # piece 0: a new file that happens to share the name
+    if index < count:
+        await up.close()
+        return None
     if index != count:
         raise HTTPException(status_code=400,
                             detail=f"Part {index + 1} of {name or 'the JSONL'} arrived out of order "
@@ -1415,6 +1427,8 @@ async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index:
     os.remove(count_path)
     if is_jsonl:
         os.replace(partial, os.path.join(sdir, "jsonl.jsonl"))
+        with open(done_path, "w") as fh:
+            json.dump(None, fh)
         return None
     hasher = hashlib.sha256()
     with open(partial, "rb") as fh:
@@ -1427,7 +1441,10 @@ async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index:
     else:
         os.replace(partial, blob)
     mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-    return {"filename": name, "mime_type": mime, "sha256": sha}
+    ref = {"filename": name, "mime_type": mime, "sha256": sha}
+    with open(done_path, "w") as fh:
+        json.dump(ref, fh)
+    return ref
 
 
 # ── Chunked upload staging ────────────────────────────────────────────────────

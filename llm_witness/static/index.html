@@ -1783,9 +1783,19 @@
       fd.append('batch_name', batch_name);
       fd.append('pdf_mode', document.getElementById('batchPdfMode').value || 'auto');
 
-      setStatus('loading', 'Submitting batch…');
-      const res = await apiFetch('/api/batch-query', { method: 'POST', body: fd });
-      const data = await readResponse(res);
+      // Small batches carry their files in this request, so show MB sent here too; it used
+      // to sit on "Submitting batch…" for minutes on a slow connection.
+      const inline = uploadSession ? 0 : batchFiles.reduce((a, f) => a + f.size, 0) + jsonlBlob.size;
+      const mbs = b => (b / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 });
+      setStatus('loading', inline > 1e6 ? `Sending your batch… 0 of ${mbs(inline)} MB sent. Keep this tab open.` : 'Submitting batch…');
+      const res = await postWithProgress('/api/batch-query', fd, loaded => {
+        if (inline > 1e6) {
+          setStatus('loading', loaded >= inline
+            ? 'Sent. Waiting for the server to start the batch…'
+            : `Sending your batch… ${mbs(loaded)} of ${mbs(inline)} MB sent. Keep this tab open.`);
+        }
+      });
+      const data = res.data;
       if (!res.ok) {
         const msg = errorMessage(res, data);
         setStatus('error', msg);
@@ -1801,9 +1811,10 @@
       // Files stay attached until the batch finishes successfully (see pollJob).
       submitBatchBtn.disabled = false;
     } catch (err) {
-      setStatus('error', 'Could not reach the server.');
-      noteRun({ status: 'error', error: 'Could not reach the server.',
-                hint: 'Nothing was submitted. Your files and settings are unchanged.' });
+      const msg = 'Lost the connection to the server while submitting. Check your internet connection. ' +
+                  'The batch may have gone through, so look in My Jobs before submitting it again.';
+      setStatus('error', msg);
+      noteRun({ status: 'error', error: msg, hint: 'Your files and settings are unchanged.' });
       submitBatchBtn.disabled = false;
     }
   });

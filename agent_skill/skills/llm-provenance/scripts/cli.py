@@ -94,12 +94,46 @@ def _credentials(args):
     return rid, pw
 
 
+# Requests that are safe to send again when the connection drops before the reply comes
+# back: reads, and the actions that do nothing new the second time (an upload part is
+# stored once, signing a signed batch just returns it). Submitting a batch or a prompt
+# is not here, since sending it twice could run it twice.
+_SAFE_TO_RESEND = re.compile(r"^/api/(login|whoami|check-key|batch-uploads|account/exists|"
+                             r"batch/[^/]+/(finalize|cancel))$")
+_RESEND_WAITS = [2, 5, 10, 20, 30]
+
+
+class _Client(httpx.Client):
+    """httpx.Client that rides out a brief network problem (a dropped connection, a busy
+    Wi-Fi, the server restarting) by trying again, saying so, instead of giving up."""
+
+    def send(self, request, **kwargs):
+        safe = request.method in ("GET", "HEAD") or bool(_SAFE_TO_RESEND.match(request.url.path))
+        for attempt, wait in enumerate([0] + _RESEND_WAITS):
+            if wait:
+                sys.stderr.write(f"\n  connection problem ({problem}); trying again in {wait} s "
+                                 f"({attempt} of {len(_RESEND_WAITS)})\n")
+                time.sleep(wait)
+            try:
+                r = super().send(request, **kwargs)
+            except httpx.TransportError as e:
+                if not safe or attempt == len(_RESEND_WAITS):
+                    raise
+                problem = str(e) or type(e).__name__
+                continue
+            if safe and r.status_code in (502, 503, 504, 524) and attempt < len(_RESEND_WAITS):
+                problem = f"the server answered {r.status_code}"
+                r.close()
+                continue
+            return r
+
+
 def _client(args, signed_in=True):
     """An HTTP client for the server. Signed in (the default), it sends the Researcher ID
     and password with every request, which is what every command except register and
     reset-password needs."""
     auth = _credentials(args) if signed_in else None
-    return httpx.Client(base_url=args.server, timeout=300.0, auth=auth)
+    return _Client(base_url=args.server, timeout=300.0, auth=auth)
 
 
 def _api_error(resp):
@@ -683,7 +717,9 @@ def cmd_batch(args):
     }
     jsonl_too_big = bool(args.jsonl) and len(jsonl_bytes) > UPLOAD_CHUNK_LIMIT
     with _client(args) as c:
-        if jsonl_too_big or (files and sum(os.path.getsize(p) for p in files) > UPLOAD_CHUNK_LIMIT):
+        if jsonl_too_big or files:
+            # Files always go up through the upload path, which shows MB sent as it goes;
+            # sent inside the batch request itself they went up with no progress at all.
             # A big upload takes a while, so check the API key first rather than after it.
             kr = c.post("/api/check-key", json={"api_key": api_key})
             if kr.status_code not in (200, 404):      # 404: an older server without the check
@@ -1168,7 +1204,9 @@ def main():
     try:
         args.func(args)
     except httpx.HTTPError as e:
-        _die(f"could not reach server at {args.server} — is it running? ({e})")
+        _die(f"Lost the connection to {args.server} ({e or type(e).__name__}). Check your internet "
+             f"connection. If you were submitting something, it may have gone through, so look "
+             f"with  {PROG} jobs  before submitting it again.")
     except KeyboardInterrupt:
         _die("interrupted", code=130)
 
