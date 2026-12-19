@@ -74,6 +74,8 @@ STATUS_MAX_FAILED = 500
 # Finished runs leave memory this long after they finish; they reload from disk on demand.
 FINISHED_JOB_TTL = float(os.environ.get("FINISHED_JOB_TTL", "600"))
 DISK_JOB_CACHE_SIZE = 16
+# The attached files of a batch that was never signed are removed after this many days.
+UNSIGNED_FILES_DAYS = float(os.environ.get("UNSIGNED_FILES_DAYS", "7"))
 # Uploads are refused, with a plain message, when they would leave less free disk than
 # this. A full disk breaks everything on the machine (sign-ins, other people's batches).
 DISK_RESERVE_BYTES = int(float(os.environ.get("DISK_RESERVE_GB", "2")) * 1024 ** 3)
@@ -841,10 +843,10 @@ async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
                         job["failed"] += 1
                         return
                     it["status"] = "running"
-                    # Reading and base64-encoding a big PDF takes a while; off the loop.
-                    item_files = await asyncio.to_thread(_load_files_from_refs, _batch_dir(job),
-                                                         spec.get("file_refs"))
                     try:
+                        # Reading and base64-encoding a big PDF takes a while; off the loop.
+                        item_files = await asyncio.to_thread(_load_files_from_refs, _batch_dir(job),
+                                                             spec.get("file_refs"))
                         record, output = await _process_one_with_retry(
                             client, job["_api_key"], spec["model"], spec["model_params"],
                             spec["prompt"], item_files, spec.get("pdf_mode", "auto"))
@@ -1061,13 +1063,50 @@ def _load_files_from_refs(batch_dir: str, file_refs: list | None) -> list:
     out = []
     for ref in file_refs or []:
         blob = os.path.join(fdir, f"{ref.get('sha256', '')}.bin")
-        if os.path.exists(blob):
-            with open(blob, "rb") as fh:
-                out.append(FileAttachment(
-                    filename=ref.get("filename", "file"),
-                    mime_type=ref.get("mime_type", "application/octet-stream"),
-                    data_b64=base64.b64encode(fh.read()).decode("ascii")))
+        if not os.path.exists(blob):
+            # Never send the request without its file: the answer would be signed as if
+            # the model had read a document it never got.
+            raise ItemError(None, (
+                f"{ref.get('filename', 'An attached file')} is no longer on the server (the files "
+                f"of a batch left unsigned are removed after {UNSIGNED_FILES_DAYS:g} days). Sign "
+                "the finished requests, or submit the failed ones again as a new batch."))
+        with open(blob, "rb") as fh:
+            out.append(FileAttachment(
+                filename=ref.get("filename", "file"),
+                mime_type=ref.get("mime_type", "application/octet-stream"),
+                data_b64=base64.b64encode(fh.read()).decode("ascii")))
     return out
+
+
+_last_files_sweep = 0.0
+
+
+def _sweep_unsigned_batch_files() -> None:
+    """Remove the attached files of batches left unsigned for UNSIGNED_FILES_DAYS. They are
+    kept so failed requests can be retried, but an abandoned batch would otherwise hold
+    its PDFs (GBs, for a big one) on the server for good. At most once an hour."""
+    global _last_files_sweep
+    if time.time() - _last_files_sweep < min(3600, UNSIGNED_FILES_DAYS * 86400 / 4):
+        return
+    _last_files_sweep = time.time()
+    cutoff = time.time() - UNSIGNED_FILES_DAYS * 86400
+    live = {_batch_dir(j) for j in _jobs.values()
+            if j.get("type") == "batch" and j.get("status") in ("pending", "running")}
+    for researcher in _researcher_dirs(None):
+        try:
+            batches = list(os.scandir(researcher.path))
+        except OSError:
+            continue
+        for b in batches:
+            fdir = os.path.join(b.path, "files")
+            if not b.is_dir() or b.path in live or not os.path.isdir(fdir):
+                continue
+            try:
+                newest = max(e.stat().st_mtime for e in os.scandir(b.path) if e.is_file())
+            except (OSError, ValueError):
+                continue
+            if newest < cutoff:
+                shutil.rmtree(fdir, ignore_errors=True)
 
 
 def _write_batch_state(job: dict) -> None:
@@ -1298,6 +1337,7 @@ def _evict_finished() -> None:
         del _jobs[r]
     if gone:
         _release_memory()
+    _sweep_unsigned_batch_files()
 
 
 async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index: int,
