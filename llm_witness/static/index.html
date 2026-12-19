@@ -1422,7 +1422,13 @@
     }
     const btn = document.getElementById('mergeBtn');
     btn.disabled = true;
-    setStatusOn(mergeStatusEl, 'loading', 'Checking every record and receipt, then signing…');
+    // A big merge takes a while, so the line counts the seconds rather than sitting still.
+    const started = Date.now();
+    const busy = () => setStatusOn(mergeStatusEl, 'loading',
+      `Checking every record and receipt, then signing… ${Math.round((Date.now() - started) / 1000)} s. ` +
+      `A big merge can take a few minutes; keep this tab open.`);
+    busy();
+    const ticker = setInterval(busy, 1000);
     try {
       const files = [];
       for (const f of mergeFiles) {
@@ -1436,8 +1442,29 @@
           merge_name: document.getElementById('mergeName').value.trim(),
         }),
       });
-      const data = await readResponse(res);
-      if (!res.ok) {
+      let data = await readResponse(res);
+      if (res.status === 202) {
+        // Still merging: check on it until it finishes.
+        let job;
+        for (;;) {
+          await new Promise(r => setTimeout(r, 2000));
+          let jr;
+          try { jr = await apiFetch(`/api/job/${encodeURIComponent(data.request_id)}`); }
+          catch (e) { continue; }                       // a dropped check: try again
+          if (!jr.ok) { data = await readResponse(jr); break; }
+          job = await readResponse(jr);
+          if (job.status !== 'running') break;
+        }
+        if (!job || job.status === 'error') {
+          clearInterval(ticker);
+          clearStatusOn(mergeStatusEl);
+          mergeStatusEl.className = 'error';
+          mergeStatusEl.style.display = 'block';
+          mergeStatusEl.append(errorDetails((job && job.error) || (data && data.detail) || 'The merge failed.', 'Merge refused'));
+          return;
+        }
+        data = { ...job, item_count: job.item_count, source_count: job.source_count };
+      } else if (!res.ok) {
         // A refusal names the offending file and why, so show it in full.
         clearStatusOn(mergeStatusEl);
         mergeStatusEl.className = 'error';
@@ -1446,6 +1473,7 @@
         mergeStatusEl.append(errorDetails(errorMessage(res, data), 'Merge refused'));
         return;
       }
+      clearInterval(ticker);
       renderMergedJob(data.record, data.receipt, data);
       // The panel below has the details, so this line only adds what it doesn't say.
       setStatusOn(mergeStatusEl, 'success',
@@ -1455,8 +1483,10 @@
       // be ticked straight away to merge again.
       if (mergeJobsList.querySelector('.merge-pick')) loadMergeJobs();
     } catch (err) {
-      setStatusOn(mergeStatusEl, 'error', `Could not reach the server (${err.message}).`);
+      setStatusOn(mergeStatusEl, 'error', `Lost the connection to the server (${err.message}). ` +
+        'The merge may still finish, so look in My Jobs before merging again.');
     } finally {
+      clearInterval(ticker);
       btn.disabled = false;
     }
   });

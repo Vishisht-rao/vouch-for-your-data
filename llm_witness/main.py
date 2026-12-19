@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
@@ -1979,6 +1979,7 @@ async def merge_records(request: MergeRequest, rid: str = Depends(current_resear
     merge_name = " ".join(request.merge_name.split())[:80]   # collapse whitespace, cap
 
     tmp = tempfile.mkdtemp(prefix="merge_in_")
+    handed_off = False
     try:
         paths = []
 
@@ -2010,71 +2011,84 @@ async def merge_records(request: MergeRequest, rid: str = Depends(current_resear
                 fh.write(raw)
             paths.append(p)
 
-        # It runs in a worker thread: merging 100,000+ requests reads and writes hundreds of
-        # MB of JSON, which on the event loop stalled every other request for a minute.
         request_id = _new_request_id()
         req_dir = os.path.join(LOG_DIR, researcher_id, _request_dirname(merge_name or None, request_id))
+        job = {"request_id": request_id, "type": "merged", "status": "running",
+               "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+               "researcher_id": researcher_id, "merge_name": merge_name or None,
+               "source_count": len(request.jobs) + len(request.files)}
+        _jobs[request_id] = job
+        task = asyncio.ensure_future(_run_merge(job, paths, tmp, req_dir, merge_name))
+        handed_off = True          # tmp now belongs to the merge, which removes it
+        done, _ = await asyncio.wait({task}, timeout=MERGE_REPLY_WAIT)
+        if task not in done:
+            # A big merge: answer now (Cloudflare cuts a request off at 100 s) and let the
+            # page or CLI check on it like a running batch.
+            task.add_done_callback(lambda t: t.exception())   # retrieved, so never "unhandled"
+            return JSONResponse(status_code=202, content={
+                "request_id": request_id, "status": "running",
+                "detail": "This merge is big, so it is still running. Check on it with its "
+                          "request ID; it will also appear in My Jobs when it is done."})
         try:
-            light, receipt, summary = await asyncio.to_thread(
-                _merge_to_disk, paths, os.path.join(tmp, "out"), request_id, researcher_id,
-                merge_name, req_dir)
+            summary = task.result()
         except merge_mod.MergeError as e:
             # Covers unreadable/non-JSON files too — merge.py's _load turns those into
             # a MergeError. The message is written for humans; pass it through untouched.
             raise HTTPException(status_code=400, detail=str(e))
-        finally:
-            _release_memory()
-
-        job = _merged_job(request_id, researcher_id, light, receipt, summary["item_count"])
-        _jobs[request_id] = job
-        _write_summary(req_dir, request_id, _summary_of(job, light))
-        _mark_finished(job)
-
         # The record itself can be hundreds of MB, so the reply carries its outline (the
         # sources without their requests); the files are downloaded separately.
         return {"request_id": request_id,
                 "merged_id": summary["merged_id"],
                 "item_count": summary["item_count"],
                 "source_count": summary["source_count"],
-                "record": light, "receipt": receipt}
+                "record": job["record"], "receipt": job["receipt"]}
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def _merge_to_disk(paths, out_dir, request_id, researcher_id, merge_name, req_dir):
-    """Merge, sign, and file the result under req_dir. Returns (outline of the record,
-    receipt, merge summary). Runs in a worker thread."""
-    summary = merge_mod.merge(paths, [], out_dir, sk=_sk)
-    with open(summary["record_path"]) as fh:
-        record = json.load(fh)
-    with open(summary["receipt_path"]) as fh:
-        receipt = json.load(fh)
-    # File the merge like any other run so it shows up in My Jobs, can be merged
-    # again, and can be re-downloaded later. It gets a normal 12-hex request_id
-    # rather than reusing merged_id (8 hex, derived from content) so every folder,
-    # lookup, and download path stays uniform.
-    record["request_id"] = request_id
-    record["researcher_id"] = researcher_id
-    receipt["request_id"] = request_id
-    if merge_name:
-        record["merge_name"] = merge_name
-    os.makedirs(req_dir, exist_ok=True)
-    with open(os.path.join(req_dir, f"{request_id}_record.json"), "w") as fh:
-        json.dump(record, fh, indent=2)
-    with open(os.path.join(req_dir, f"{request_id}_receipt.json"), "w") as fh:
-        json.dump(receipt, fh, indent=2)
-    return _record_outline(record), receipt, summary
+        if not handed_off:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _record_outline(rec: dict) -> dict:
-    """A record without its requests: what the page shows about a merge (its sources,
-    their names and counts). Kept in memory and sent in replies instead of the record,
-    which for a big merge is hundreds of MB."""
-    out = {k: v for k, v in rec.items() if k not in ("items", "records", "output", "prompt")}
-    if isinstance(rec.get("records"), dict):
-        out["records"] = {k: _record_outline(v) for k, v in rec["records"].items()}
-    out["request_count"] = len(verify.all_items(rec)) if verify.detect_mode(rec) != "single" else 1
-    return out
+    return merge_mod.record_outline(rec)
+
+
+# Merges run in their own process: one of 100,000+ requests rehashes every request and
+# reads and writes hundreds of MB, and in a thread of this process that still slowed every
+# other request (Python runs one thread at a time). One at a time, so two big merges
+# can't take all the memory.
+_merge_pool = None
+MERGE_REPLY_WAIT = float(os.environ.get("MERGE_REPLY_WAIT", "60"))   # seconds; past this the reply says it is still merging
+
+
+def _merge_executor():
+    global _merge_pool
+    if _merge_pool is None:
+        import concurrent.futures, multiprocessing
+        _merge_pool = concurrent.futures.ProcessPoolExecutor(
+            max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+    return _merge_pool
+
+
+async def _run_merge(job, paths, tmp, req_dir, merge_name):
+    try:
+        light, receipt, summary = await asyncio.get_running_loop().run_in_executor(
+            _merge_executor(), merge_mod.merge_and_file, paths, os.path.join(tmp, "out"),
+            job["request_id"], job["researcher_id"], merge_name, req_dir,
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys", "witness_sk.mldsa87"))
+    except merge_mod.MergeError as e:
+        job.update(status="error", error=str(e))
+        _mark_finished(job)
+        raise
+    except Exception as e:
+        job.update(status="error", error=f"The merge failed: {e}")
+        _mark_finished(job)
+        raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    job.update(_merged_job(job["request_id"], job["researcher_id"], light, receipt,
+                           summary["item_count"]))
+    _write_summary(req_dir, job["request_id"], _summary_of(job, light))
+    _mark_finished(job)
+    return summary
 
 
 def _merged_job(request_id, researcher_id, outline, receipt, item_count) -> dict:

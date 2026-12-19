@@ -164,6 +164,42 @@ def merge(record_paths, receipt_paths, out_dir, pk=None, sk=None):
     }
 
 
+def record_outline(rec):
+    """A record without its requests: its fields, its sources' outlines, and how many
+    requests it holds. What the logger keeps in memory and shows about a merge, since
+    the record itself can be hundreds of MB."""
+    out = {k: v for k, v in rec.items() if k not in ("items", "records", "output", "prompt")}
+    if isinstance(rec.get("records"), dict):
+        out["records"] = {k: record_outline(v) for k, v in rec["records"].items()}
+    out["request_count"] = len(all_items(rec)) if detect_mode(rec) != "single" else 1
+    return out
+
+
+def merge_and_file(paths, out_dir, request_id, researcher_id, merge_name, req_dir,
+                   sk_path="keys/witness_sk.mldsa87"):
+    """What the logger runs for a merge, in a separate process so a big one can't slow the
+    server down: merge and sign, then file the result under req_dir as a normal run
+    (<request_id>_record.json and _receipt.json). Returns (outline, receipt, summary)."""
+    summary = merge(paths, [], out_dir, sk=pcc.load_sk(sk_path))
+    with open(summary["record_path"]) as fh:
+        record = json.load(fh)
+    with open(summary["receipt_path"]) as fh:
+        receipt = json.load(fh)
+    # A normal 12-hex request_id rather than merged_id (8 hex, derived from content), so
+    # every folder, lookup, and download path stays uniform.
+    record["request_id"] = request_id
+    record["researcher_id"] = researcher_id
+    receipt["request_id"] = request_id
+    if merge_name:
+        record["merge_name"] = merge_name
+    os.makedirs(req_dir, exist_ok=True)
+    with open(os.path.join(req_dir, f"{request_id}_record.json"), "w") as fh:
+        json.dump(record, fh, indent=2)
+    with open(os.path.join(req_dir, f"{request_id}_receipt.json"), "w") as fh:
+        json.dump(receipt, fh, indent=2)
+    return record_outline(record), receipt, summary
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Merge signed records/batches into one unified record + signature."

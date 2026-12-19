@@ -921,11 +921,34 @@ def cmd_merge(args):
         "files": [_file_attachment(p) for p in records],
         "merge_name": args.name or "",
     }
+    print("  merging: checking every record and receipt, then signing…", file=sys.stderr)
     with _client(args) as c:
         r = c.post("/api/merge", json=body)
-    if r.status_code != 200:
+        if r.status_code == 202:
+            # A big merge: the server answered before finishing; check on it until it does.
+            request_id, started = r.json()["request_id"], time.time()
+            while True:
+                sys.stderr.write(f"\r  still merging ({request_id}): {int(time.time() - started)} s. "
+                                 f"A big merge can take a few minutes.   ")
+                sys.stderr.flush()
+                time.sleep(3)
+                jr = c.get(f"/api/job/{request_id}")
+                if jr.status_code != 200:
+                    sys.stderr.write("\n")
+                    _die(_api_error(jr))
+                job = jr.json()
+                if job.get("status") != "running":
+                    break
+            sys.stderr.write("\n")
+            if job.get("status") == "error":
+                _die(f"Merge refused: {job.get('error')}")
+            data = {**job, "merged_id": job.get("merged_id"), "item_count": job.get("item_count"),
+                    "source_count": job.get("source_count")}
+            r = None
+    if r is not None and r.status_code != 200:
         _die(_api_error(r))
-    data = r.json()
+    if r is not None:
+        data = r.json()
 
     print(f"Merged {data['source_count']} record(s) holding {data['item_count']} "
           f"LLM request(s).")
