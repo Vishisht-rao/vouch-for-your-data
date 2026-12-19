@@ -974,38 +974,95 @@
   }
   function errorMessage(res, data) {
     if (data && data.detail) return data.detail;
-    if (res.status === 413) return 'Upload too large for the server. Try fewer or smaller files at a time.';
+    // Not our server's answer: Cloudflare, in front of it, replies with an HTML page.
+    if (res.status === 413) return 'One upload was over the 100 MB the connection allows. Please report this, since the page should have split it up.';
+    if (res.status === 502 || res.status === 503) return 'The server is not reachable right now (it may be restarting). Try again in a minute.';
+    if (res.status === 504 || res.status === 524) return 'The server took too long to answer. Check My Jobs to see whether this went through before trying again.';
     return `Error ${res.status}`;
+  }
+
+  // POST a FormData and report bytes sent as they go, which fetch() cannot do. Same
+  // sign-in header as apiFetch. Resolves to {status, ok, data}; rejects on a network error.
+  function postWithProgress(url, fd, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', url);
+      if (sessionToken) x.setRequestHeader('Authorization', `Bearer ${sessionToken}`);
+      x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded); };
+      x.onload = () => {
+        let data = {};
+        try { data = x.responseText ? JSON.parse(x.responseText) : {}; } catch (e) {}
+        if (x.status === 401 && sessionToken) showSignedOut('Your sign-in has expired. Sign in again.');
+        resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, data });
+      };
+      x.onerror = () => reject(new Error('network error'));
+      x.send(fd);
+    });
   }
 
   // Upload batch files in size-bounded chunks so no single request exceeds an upstream
   // proxy's body limit (e.g. Cloudflare's 100 MB). Kept in sync with the CLI/server.
   const UPLOAD_CHUNK_LIMIT = 80 * 1024 * 1024;
-  async function stageFilesInChunks(fileList) {
-    // POST files to /api/batch-uploads in groups, threading upload_session across
-    // requests. Returns the session id, or null if a request failed (error already shown).
-    const groups = [];
-    let cur = [], size = 0;
-    for (const f of fileList) {
-      if (cur.length && size + f.size > UPLOAD_CHUNK_LIMIT) { groups.push(cur); cur = []; size = 0; }
-      cur.push(f); size += f.size;
-    }
-    if (cur.length) groups.push(cur);
+  async function stageFilesInChunks(fileList, jsonlBlob, jsonlName) {
+    // Send the files to /api/batch-uploads in requests of at most UPLOAD_CHUNK_LIMIT,
+    // threading upload_session across them. A file over the limit, and the JSONL when it
+    // is too big to go with the batch, goes in numbered pieces the server joins back up.
+    // Shows MB sent as it goes. Returns the session id, or null if a request failed
+    // (the error is already shown).
+    const small = fileList.filter(f => f.size <= UPLOAD_CHUNK_LIMIT);
+    const big = fileList.filter(f => f.size > UPLOAD_CHUNK_LIMIT);
+    const total = fileList.reduce((a, f) => a + f.size, 0) + (jsonlBlob ? jsonlBlob.size : 0);
+    const mb = b => (b / 1e6).toLocaleString(undefined, { maximumFractionDigits: 0 });
+    let session = '', sent = 0, filesDone = 0;
+    const show = (inFlight = 0) => setStatus('loading',
+      `Uploading files… ${mb(sent + inFlight)} of ${mb(total)} MB sent ` +
+      `(${filesDone.toLocaleString()} of ${fileList.length.toLocaleString()} files). Keep this tab open.`);
 
-    let session = '', done = 0;
-    for (const group of groups) {
-      setStatus('loading', `Uploading files… (${done} / ${fileList.length})`);
-      const fd = new FormData();
+    async function post(fd, size) {
       if (session) fd.append('upload_session', session);
-      for (const f of group) fd.append('files', f);
       let res;
-      try { res = await apiFetch('/api/batch-uploads', { method: 'POST', body: fd }); }
-      catch (e) { setStatus('error', 'Could not reach the server while uploading files.'); return null; }
-      const data = await readResponse(res);
-      if (!res.ok) { setStatus('error', errorMessage(res, data)); return null; }
-      session = data.upload_session;
-      done += group.length;
-      setStatus('loading', `Uploading files… (${done} / ${fileList.length})`);
+      try { res = await postWithProgress('/api/batch-uploads', fd, loaded => show(Math.min(loaded, size))); }
+      catch (e) { setStatus('error', 'Lost the connection to the server while uploading. Check your internet connection, then submit again.'); return false; }
+      if (!res.ok) { setStatus('error', errorMessage(res, res.data)); return false; }
+      session = res.data.upload_session;
+      sent += size;
+      return true;
+    }
+    async function sendInPieces(blob, name, isJsonl) {
+      for (let start = 0, i = 0; start < blob.size; start += UPLOAD_CHUNK_LIMIT, i++) {
+        const part = blob.slice(start, start + UPLOAD_CHUNK_LIMIT);
+        const fd = new FormData();
+        fd.append('piece', part, name);
+        fd.append('piece_of', name);
+        fd.append('piece_index', String(i));
+        fd.append('piece_last', String(start + UPLOAD_CHUNK_LIMIT >= blob.size));
+        fd.append('piece_is_jsonl', String(isJsonl));
+        if (!await post(fd, part.size)) return false;
+      }
+      return true;
+    }
+
+    show();
+    if (jsonlBlob && !await sendInPieces(jsonlBlob, jsonlName, true)) return null;
+    let group = [], size = 0;
+    const flush = async () => {
+      if (!group.length) return true;
+      const fd = new FormData();
+      for (const f of group) fd.append('files', f);
+      const ok = await post(fd, size);
+      if (ok) filesDone += group.length;
+      group = []; size = 0;
+      return ok;
+    };
+    for (const f of small) {
+      if (group.length && size + f.size > UPLOAD_CHUNK_LIMIT && !await flush()) return null;
+      group.push(f); size += f.size;
+    }
+    if (!await flush()) return null;
+    for (const f of big) {
+      if (!await sendInPieces(f, f.name, false)) return null;
+      filesDone += 1;
+      show();
     }
     return session;
   }
@@ -1634,9 +1691,10 @@
       // When the attached files are large in aggregate, stage them in chunks first so
       // no single request exceeds an upstream proxy's body limit (e.g. Cloudflare 100 MB).
       const totalBytes = batchFiles.reduce((a, f) => a + f.size, 0);
+      const jsonlTooBig = jsonlBlob.size > UPLOAD_CHUNK_LIMIT;
       let uploadSession = '';
-      if (batchFiles.length && totalBytes > UPLOAD_CHUNK_LIMIT) {
-        uploadSession = await stageFilesInChunks(batchFiles);
+      if (jsonlTooBig || (batchFiles.length && totalBytes > UPLOAD_CHUNK_LIMIT)) {
+        uploadSession = await stageFilesInChunks(batchFiles, jsonlTooBig ? jsonlBlob : null, jsonlFilename);
         if (uploadSession === null) {                       // error already shown
           noteRun({ status: 'error', error: statusEl.textContent || 'Uploading the files failed.',
                     hint: 'Your files are still attached, so you can try again.' });
@@ -1647,7 +1705,7 @@
 
       const fd = new FormData();
       fd.append('api_key', api_key);
-      fd.append('jsonl', jsonlBlob, jsonlFilename);
+      if (!jsonlTooBig) fd.append('jsonl', jsonlBlob, jsonlFilename);   // else it is staged
       if (uploadSession) fd.append('upload_session', uploadSession);   // files already staged
       else for (const f of batchFiles) fd.append('files', f);         // small batch: inline
       fd.append('model', modelEl.value);
@@ -1989,10 +2047,16 @@
     const failuresEl = document.getElementById('batchFailures');
     const failedItems = (job.items || []).filter(it => it.status === 'failed');
     if (failedItems.length > 0) {
+      // A big batch's status lists at most a few hundred failures; the count is exact.
+      const failedTotal = Math.max(job.failed || 0, failedItems.length);
+      const failedNote = failedTotal > failedItems.length
+        ? `<div style="font-size:0.85rem;color:#666;margin-top:0.3rem;">Showing the first ${failedItems.length.toLocaleString()}. ` +
+          `"Retry failed" retries all ${failedTotal.toLocaleString()}.</div>`
+        : '';
       failuresEl.style.display = '';
       failuresEl.innerHTML =
         `<div style="border:1px solid #f5c6cb;border-radius:6px;background:#fff5f5;padding:0.9rem 1rem;">` +
-        `<strong style="color:#c0392b;">Failed items (${failedItems.length})</strong>` +
+        `<strong style="color:#c0392b;">Failed items (${failedTotal.toLocaleString()})</strong>` + failedNote +
         `<ul style="margin:0.5rem 0 0 1.1rem;padding:0;font-size:0.88rem;color:#444;">` +
         failedItems.map(it => {
           const code = it.http_status;
@@ -2038,6 +2102,18 @@
     // Per-item list
     const itemsEl = document.getElementById('batchItems');
     itemsEl.innerHTML = '';
+    if (job.items_truncated) {
+      // Big batches: the status holds the failures and the latest results, not all of them.
+      const shownDone = (job.items || []).filter(it => it.status === 'done').length;
+      const note = document.createElement('p');
+      note.className = 'hint';
+      note.textContent = `This batch has ${(job.items_total || 0).toLocaleString()} requests, so the list below shows ` +
+        `the ${shownDone} most recent results and the failures. ` +
+        (job.status === 'done'
+          ? 'Every answer is in the record. Click "Download record + receipt" to get it.'
+          : 'Every answer will be in the record you download once the batch is signed.');
+      itemsEl.appendChild(note);
+    }
     for (const it of (job.items || [])) {
       const row = document.createElement('div');
       row.className = 'log-entry';

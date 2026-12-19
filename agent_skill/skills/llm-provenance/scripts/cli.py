@@ -105,7 +105,18 @@ def _api_error(resp):
         detail = resp.json().get("detail")
     except Exception:
         detail = None
-    detail = detail or f"HTTP {resp.status_code}: {resp.text[:200]}"
+    if not detail:
+        # Not our server's JSON: usually Cloudflare in front of it, which answers in HTML.
+        detail = {
+            413: "The server's connection refused this upload because one request was over "
+                 "100 MB. Please report this, since the tool should have split it up.",
+            502: "The server is not reachable right now (it may be restarting). Try again in a minute.",
+            503: "The server is not reachable right now (it may be restarting). Try again in a minute.",
+            504: "The server took too long to answer. Check whether the request went through "
+                 f"with {PROG} jobs before trying again.",
+            524: "The server took too long to answer. Check whether the request went through "
+                 f"with {PROG} jobs before trying again.",
+        }.get(resp.status_code) or f"HTTP {resp.status_code}: {resp.text[:200]}"
     if resp.status_code == 401:
         detail += f"\n{SIGN_IN_HELP}"
     return detail
@@ -228,27 +239,58 @@ def _chunk_by_size(paths, limit):
         yield group
 
 
-def _stage_files_in_chunks(c, files):
-    """Upload files to /api/batch-uploads in <=UPLOAD_CHUNK_LIMIT groups, threading
-    the upload_session across calls. Returns the session id to pass to batch-query."""
-    big = [p for p in files if os.path.getsize(p) > 95 * 1024 * 1024]
-    for p in big:
-        print(f"warning: {p} is {os.path.getsize(p) // (1024 * 1024)} MB — a single file "
-              f"this large may be rejected by the server's proxy even on its own.",
-              file=sys.stderr)
-    session, done, total = "", 0, len(files)
-    for group in _chunk_by_size(files, UPLOAD_CHUNK_LIMIT):
-        uploads = [_upload_tuple("files", p) for p in group]
-        data = {"upload_session": session} if session else {}
+def _stage_files_in_chunks(c, files, jsonl_path=None):
+    """Upload files (and, when it is too big to send with the batch, the JSONL) to
+    /api/batch-uploads in requests of at most UPLOAD_CHUNK_LIMIT, threading the
+    upload_session across calls. A single file over the limit goes in numbered pieces
+    that the server joins back together. Returns the session id for batch-query."""
+    small = [p for p in files if os.path.getsize(p) <= UPLOAD_CHUNK_LIMIT]
+    big = [p for p in files if os.path.getsize(p) > UPLOAD_CHUNK_LIMIT]
+    total_bytes = sum(os.path.getsize(p) for p in files) + (os.path.getsize(jsonl_path) if jsonl_path else 0)
+    state = {"session": "", "sent": 0, "files": 0}
+    mb = lambda b: f"{b / 1e6:,.0f}"
+
+    def show():
+        sys.stderr.write(f"\r  uploading: {mb(state['sent'])} of {mb(total_bytes)} MB sent, "
+                         f"{state['files']:,} of {len(files):,} files done   ")
+        sys.stderr.flush()
+
+    def post(data, uploads):
+        if state["session"]:
+            data = {**data, "upload_session": state["session"]}
         r = c.post("/api/batch-uploads", data=data, files=uploads)
         if r.status_code != 200:
+            sys.stderr.write("\n")
             _die(_api_error(r))
-        session = r.json()["upload_session"]
-        done += len(group)
-        sys.stderr.write(f"\r  uploading files: {done}/{total}")
-        sys.stderr.flush()
+        state["session"] = r.json()["upload_session"]
+
+    def send_in_pieces(path, is_jsonl):
+        size, index, name = os.path.getsize(path), 0, os.path.basename(path)
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(UPLOAD_CHUNK_LIMIT)
+                last = fh.tell() >= size
+                post({"piece_of": name, "piece_index": str(index), "piece_last": str(last).lower(),
+                      "piece_is_jsonl": str(is_jsonl).lower()},
+                     [("piece", (name, chunk, "application/octet-stream"))])
+                state["sent"] += len(chunk); index += 1
+                show()
+                if last:
+                    break
+
+    show()
+    if jsonl_path:
+        send_in_pieces(jsonl_path, True)
+    for group in _chunk_by_size(small, UPLOAD_CHUNK_LIMIT):
+        post({}, [_upload_tuple("files", p) for p in group])
+        state["sent"] += sum(os.path.getsize(p) for p in group); state["files"] += len(group)
+        show()
+    for p in big:
+        send_in_pieces(p, False)
+        state["files"] += 1
+        show()
     sys.stderr.write("\n")
-    return session
+    return state["session"]
 
 
 # ── progress + rendering ──────────────────────────────────────────────────────
@@ -378,7 +420,11 @@ def _render_batch(job):
         print("              a signing key before relying on the output.")
     failed = [it for it in job.get("items", []) if it.get("status") == "failed"]
     if failed:
-        print("  failures:")
+        total = job.get("failed") or len(failed)
+        if total > len(failed):      # a big batch's status lists only the first few hundred
+            print(f"  failures (the first {len(failed):,} of {total:,}; retry runs all of them):")
+        else:
+            print("  failures:")
         for it in failed:
             msg = it.get("error_message") or ""
             hs = it.get("http_status")
@@ -554,13 +600,16 @@ def cmd_batch(args):
         "batch_name": args.batch_name or "",
         "pdf_mode": getattr(args, "pdf_mode", "auto"),
     }
+    jsonl_too_big = bool(args.jsonl) and len(jsonl_bytes) > UPLOAD_CHUNK_LIMIT
     with _client(args) as c:
-        if files and sum(os.path.getsize(p) for p in files) > UPLOAD_CHUNK_LIMIT:
-            # Too big for one request under an upstream proxy's body cap (e.g.
-            # Cloudflare's 100 MB): stage the files in size-bounded chunks first,
-            # then create the batch from them (this final request is just the JSONL).
-            form["upload_session"] = _stage_files_in_chunks(c, files)
-            r = c.post("/api/batch-query", data=form, files=jsonl_upload)
+        if jsonl_too_big or (files and sum(os.path.getsize(p) for p in files) > UPLOAD_CHUNK_LIMIT):
+            # Too big for one request under an upstream proxy's body cap (Cloudflare's
+            # 100 MB): stage everything in size-bounded requests first, then create the
+            # batch from them (this final request carries the JSONL only if it is small).
+            form["upload_session"] = _stage_files_in_chunks(
+                c, files, jsonl_path=args.jsonl if jsonl_too_big else None)
+            print("  creating the batch…", file=sys.stderr)
+            r = c.post("/api/batch-query", data=form, files=[] if jsonl_too_big else jsonl_upload)
         else:
             uploads = jsonl_upload + [_upload_tuple("files", p) for p in files]
             r = c.post("/api/batch-query", data=form, files=uploads)

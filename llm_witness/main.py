@@ -28,6 +28,7 @@ then verify authenticity with:
 
 import asyncio
 import base64
+import collections
 import gc
 import hashlib
 import io
@@ -57,9 +58,20 @@ import verify
 LOG_DIR = os.environ.get("PROVENANCE_LOGS", "logs")   # a Render disk can be mounted here
 os.makedirs(LOG_DIR, exist_ok=True)
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Overridable only so load tests can point the server at a local stand-in model.
+OPENROUTER_URL = os.environ.get("OPENROUTER_URL", "https://openrouter.ai/api/v1/chat/completions")
 REQUEST_TIMEOUT = 120
-STATE_SAVE_INTERVAL = float(os.environ.get("STATE_SAVE_INTERVAL", "5"))   # seconds between resume snapshots of a running batch
+STATE_SAVE_INTERVAL = float(os.environ.get("STATE_SAVE_INTERVAL", "5"))   # seconds between appends to a running batch's progress log
+
+# A status check on a big batch sends the counts, the failures and this many of the most
+# recent results, not every item: a 50,000-item batch was several MB per check, every few
+# seconds, per open tab, and that alone slowed the server for everyone.
+STATUS_ALL_ITEMS_UP_TO = 200     # batches this small still list every item
+STATUS_RECENT_ITEMS = 50
+STATUS_MAX_FAILED = 500
+# Finished runs leave memory this long after they finish; they reload from disk on demand.
+FINISHED_JOB_TTL = float(os.environ.get("FINISHED_JOB_TTL", "600"))
+DISK_JOB_CACHE_SIZE = 16
 
 # PDFs are sent to the model NATIVELY (as a `file` content part). A model that
 # supports native file input (Gemini, Claude, GPT — see input_modalities) reads
@@ -78,9 +90,13 @@ MAX_ATTEMPTS = 3               # total attempts per item for transient failures
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 FATAL_STATUS = {401, 402, 403}  # bad key / no credits — almost certainly global
 
-# In-memory job store: {request_id -> job_dict}
-# Jobs survive as long as the server process is running.
+# In-memory job store: {request_id -> job_dict}. Live work (running batches, batches
+# waiting to be signed or retried, singles in flight) stays here. A finished run is
+# dropped FINISHED_JOB_TTL seconds after it finishes, since its record is on disk.
 _jobs: dict = {}
+# Finished runs reopened from disk, most recently used last, so "Check a Job" on an old
+# run is fast without every run ever opened staying in memory for good.
+_disk_jobs: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
 
 
 def _safe_dirname(name: str) -> str:
@@ -600,6 +616,7 @@ async def _run_query_job(request_id: str, request: QueryRequest) -> None:
             except ItemError as e:
                 _jobs[request_id]["status"] = "error"
                 _jobs[request_id]["error"] = e.message
+                _mark_finished(_jobs[request_id])
                 return
 
         record = {"request_id": request_id, "researcher_id": request.researcher_id, **record}
@@ -628,10 +645,13 @@ async def _run_query_job(request_id: str, request: QueryRequest) -> None:
             "receipt": receipt,
             "output": output_text,
         })
+        _write_summary(req_dir, request_id, _summary_of(_jobs[request_id], record))
+        _mark_finished(_jobs[request_id])
 
     except Exception as e:
         _jobs[request_id]["status"] = "error"
         _jobs[request_id]["error"] = str(e)
+        _mark_finished(_jobs[request_id])
 
 
 @app.post("/api/query")
@@ -647,6 +667,7 @@ async def query(request: QueryRequest, rid: str = Depends(current_researcher)):
     if request.pdf_mode and request.pdf_mode not in PDF_MODES:
         raise HTTPException(status_code=400, detail=f"Invalid pdf_mode '{request.pdf_mode}'")
     query_name = " ".join(request.query_name.split())[:80]   # collapse whitespace, cap length
+    _evict_finished()
 
     request_id = _new_request_id()
     _jobs[request_id] = {
@@ -692,12 +713,36 @@ def _parse_jsonl(text: str) -> list[dict]:
     return items
 
 
+def _shown_items(job: dict) -> tuple[list, bool]:
+    """The items a status check lists, and whether that is fewer than all of them.
+    Small batches list everything. A big one lists its failures (up to STATUS_MAX_FAILED)
+    and its STATUS_RECENT_ITEMS most recently finished items: the full list was megabytes
+    per check and nobody reads 50,000 rows; every answer is in the signed record."""
+    status = job["items_status"]
+    total = job.get("items_total", len(status))
+    if total <= STATUS_ALL_ITEMS_UP_TO:
+        return sorted(status.values(), key=lambda x: x["line_index"]), False
+    failed = [it for it in status.values() if it["status"] == "failed"]
+    failed.sort(key=lambda x: x["line_index"])
+    picked = {it["custom_id"]: it for it in failed[:STATUS_MAX_FAILED]}
+    recent = job.get("_recent")
+    if recent:
+        cids = [c for c in reversed(recent) if c in status]
+    else:
+        cids = [it["custom_id"] for it in status.values() if it["status"] == "done"][:STATUS_RECENT_ITEMS]
+    for cid in cids[:STATUS_RECENT_ITEMS]:
+        picked.setdefault(cid, status[cid])
+    return sorted(picked.values(), key=lambda x: x["line_index"]), True
+
+
 def _public_job(job: dict) -> dict:
     """Frontend-safe view of a job (strips api_key and heavy retained run state)."""
     if job.get("type") != "batch":
-        return job
-    items = sorted(job["items_status"].values(), key=lambda x: x["line_index"])
+        return {k: v for k, v in job.items() if not k.startswith("_")}
+    items, truncated = _shown_items(job)
     return {
+        "items_total": job.get("items_total", len(job["items_status"])),
+        "items_truncated": truncated,
         "request_id": job["request_id"],
         "type": "batch",
         "status": job["status"],
@@ -732,6 +777,7 @@ async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
     """Run the given items (initial run or retry) with concurrency cap + retry."""
     job = _jobs[request_id]
     job["status"] = "running"
+    job.setdefault("_recent", collections.deque(maxlen=STATUS_RECENT_ITEMS))
     sem = asyncio.Semaphore(BATCH_CONCURRENCY)
     abort = asyncio.Event()
     job["_abort_event"] = abort
@@ -769,7 +815,9 @@ async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
                                   error_message=f"{type(e).__name__}: {e}")
                         job["failed"] += 1
                 finally:
-                    await _save_batch_state(job)   # mirror outcomes to disk, at most every few seconds
+                    if it["status"] in ("done", "failed"):
+                        _note_outcome(job, cid)
+                    await _save_batch_state(job)   # append outcomes to disk, at most every few seconds
 
         await asyncio.gather(*(run_item(cid) for cid in custom_ids))
         await _save_batch_state(job, force=True)
@@ -843,6 +891,10 @@ async def _finalize_batch(request_id: str) -> None:
     job.pop("_specs", None)
     # The signed record now holds all completed work; drop the internal resume state.
     _cleanup_batch_state(job)
+    _write_summary(req_dir, request_id, _summary_of(job, batch_record))
+    del batch_record, item_records, items, done_items
+    _lighten_batch(job)
+    _mark_finished(job)
 
 
 # ── Incremental batch persistence (crash-safe resume) ─────────────────────────
@@ -925,19 +977,62 @@ def _load_files_from_refs(batch_dir: str, file_refs: list | None) -> list:
 
 
 def _write_batch_state(job: dict) -> None:
-    """Atomically (re)write the internal resume snapshot. Holds everything needed to
-    recover + resume the batch after a restart — but never the API key."""
-    _write_json_atomic(*_batch_state_snapshot(job))
+    """Atomically (re)write the full resume snapshot: every item's spec and its outcome so
+    far, never the API key. Written when the batch starts and when a retry changes the
+    specs; while it runs, outcomes are appended to the progress log instead."""
+    path, state = _batch_state_snapshot(job)
+    _write_json_atomic(path, state)
+    try:
+        os.remove(_progress_path(job))   # the snapshot now holds everything the log did
+    except OSError:
+        pass
+    _write_json_atomic(_meta_path(job), _batch_meta(job))
+
+
+def _progress_path(job: dict) -> str:
+    return os.path.join(_batch_dir(job), f"{job['request_id']}_progress.jsonl")
+
+
+def _meta_path(job: dict) -> str:
+    return os.path.join(_batch_dir(job), f"{job['request_id']}_meta.json")
+
+
+def _batch_meta(job: dict) -> dict:
+    """The few fields My Jobs shows for a batch that is not signed yet, so listing it never
+    means reading the whole (possibly 100 MB) resume state."""
+    return {"request_id": job["request_id"], "batch_name": job.get("batch_name"),
+            "created_at": job["created_at"], "model_default": job.get("model_default"),
+            "requested_count": job["requested_count"], "completed": job["completed"],
+            "failed": job["failed"]}
+
+
+def _note_outcome(job: dict, cid: str) -> None:
+    """Queue one finished item for the progress log, and remember it as recent."""
+    it = job["items_status"][cid]
+    job.setdefault("_unsaved", []).append(json.dumps({
+        "custom_id": cid, "status": it["status"], "http_status": it.get("http_status"),
+        "error_message": it.get("error_message"), "record": it.get("record"),
+        "output": it.get("output")}) + "\n")
+    recent = job.get("_recent")
+    if recent is not None:
+        recent.append(cid)
+
+
+def _append_progress(path: str, data: str, meta_path: str, meta: dict) -> None:
+    with open(path, "a") as fh:
+        fh.write(data)
+    _write_json_atomic(meta_path, meta)
 
 
 async def _save_batch_state(job: dict, force: bool = False) -> None:
-    """Write the resume snapshot from a running batch without stalling the server.
+    """Append the items finished since the last save to the batch's progress log.
 
-    The snapshot holds every item, so writing it after each item made a batch cost
-    O(n^2): a 4,000-item batch wrote about 27 GB, and doing that on the event loop
-    starved every other request until calls to OpenRouter timed out. So write at most
-    once every STATE_SAVE_INTERVAL seconds per batch, in a worker thread. A restart
-    can then lose a few seconds of finished items, which are simply run again on resume.
+    The resume state used to be rewritten in full every few seconds, so each save cost the
+    whole batch: with a 20,000 and two 50,000-item batches running, that was about 150 MB of
+    JSON every 5 seconds, which held the server at full CPU and slowed every request for
+    everyone. Appending costs only what is new. At most once every STATE_SAVE_INTERVAL
+    seconds per batch, in a worker thread; a restart can lose those last few seconds of
+    finished items, which are simply run again.
     """
     if not force and time.monotonic() - job.get("_state_saved_at", 0.0) < STATE_SAVE_INTERVAL:
         return
@@ -946,10 +1041,12 @@ async def _save_batch_state(job: dict, force: bool = False) -> None:
         if not force and time.monotonic() - job.get("_state_saved_at", 0.0) < STATE_SAVE_INTERVAL:
             return
         job["_state_saved_at"] = time.monotonic()
-        # Build the snapshot here on the event loop, so the thread only serializes
-        # dicts nothing else is changing.
-        path, state = _batch_state_snapshot(job)
-        await asyncio.to_thread(_write_json_atomic, path, state)
+        lines = job.get("_unsaved") or []
+        if not lines and not force:
+            return
+        job["_unsaved"] = []
+        await asyncio.to_thread(_append_progress, _progress_path(job), "".join(lines),
+                                _meta_path(job), _batch_meta(job))
 
 
 def _write_json_atomic(path: str, obj: dict) -> None:
@@ -982,14 +1079,177 @@ def _batch_state_snapshot(job: dict) -> tuple[str, dict]:
     return os.path.join(bdir, f"{job['request_id']}_state.json"), state
 
 
+def _read_batch_state(state_path: str) -> dict:
+    """An interrupted batch's resume state: the snapshot, with the progress log's outcomes
+    replayed over it (the last line for an item wins). A line cut short by a crash is
+    skipped, and that item is simply run again."""
+    with open(state_path) as f:
+        state = json.load(f)
+    log = state_path[: -len("_state.json")] + "_progress.jsonl"
+    if os.path.exists(log):
+        items = state.get("items", {})
+        with open(log) as f:
+            for line in f:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                it = items.get(o.get("custom_id"))
+                if it is not None:
+                    it.update(status=o.get("status"), http_status=o.get("http_status"),
+                              error_message=o.get("error_message"),
+                              record=o.get("record"), output=o.get("output"))
+    return state
+
+
 def _cleanup_batch_state(job: dict) -> None:
     """Remove the internal resume state + file blobs once a batch is finalized."""
     bdir = _batch_dir(job)
-    try:
-        os.remove(os.path.join(bdir, f"{job['request_id']}_state.json"))
-    except OSError:
-        pass
+    for suffix in ("_state.json", "_progress.jsonl", "_meta.json"):
+        try:
+            os.remove(os.path.join(bdir, f"{job['request_id']}{suffix}"))
+        except OSError:
+            pass
     shutil.rmtree(os.path.join(bdir, "files"), ignore_errors=True)
+
+
+# ── Finished runs: small summaries on disk, and leaving memory ────────────────
+def _summary_path(req_dir: str, request_id: str) -> str:
+    return os.path.join(req_dir, f"{request_id}_summary.json")
+
+
+def _summary_of(job: dict, rec: dict | None = None) -> dict:
+    """What My Jobs and name lookups need about a finished run: its one-line summary plus
+    the name and sort key, so neither has to open the full record (tens of MB for a big
+    batch) every time."""
+    s = _job_summary(job)
+    rec = rec or {}
+    s["name_key"] = _record_name(rec) if rec else (_job_label(job) or "").strip().lower()
+    s["sort_key"] = (rec.get("finalized_at") or rec.get("created_at") or rec.get("timestamp")
+                     or job.get("finalized_at") or job.get("created_at") or "")
+    return s
+
+
+def _write_summary(req_dir: str, request_id: str, summary: dict) -> None:
+    try:
+        _write_json_atomic(_summary_path(req_dir, request_id), summary)
+    except OSError:
+        pass   # only a cache; listing falls back to reading the record
+
+
+def _disk_summary(req_dir: str, rec_file: str, researcher: str) -> dict | None:
+    """The summary of the finished run whose record is rec_file, from its summary file,
+    or built from the record once (and saved) for runs written before summaries existed."""
+    request_id = os.path.basename(rec_file)[: -len("_record.json")]
+    sp = _summary_path(req_dir, request_id)
+    try:
+        with open(sp) as f:
+            s = json.load(f)
+        if s.get("request_id") and "name_key" in s:
+            return s
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(rec_file) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not rec.get("request_id"):
+        return None
+    s = _summary_of(_job_from_record(rec["request_id"], rec.get("researcher_id") or researcher,
+                                     rec, {}), rec)
+    _write_summary(req_dir, rec["request_id"], s)
+    return s
+
+
+def _lighten_batch(job: dict) -> dict:
+    """Shrink a finished batch held in memory to what a status check shows: its failures
+    and its most recent results, each without the full answer. The signed record on disk
+    holds everything; keeping 50,000 answers in memory for good held over a GB."""
+    status = job["items_status"]
+    job["items_total"] = len(status)
+    if len(status) <= STATUS_ALL_ITEMS_UP_TO:
+        keep = list(status)
+    else:
+        keep = [c for c, it in status.items() if it["status"] == "failed"][:STATUS_MAX_FAILED]
+        recent = [c for c in (job.get("_recent") or []) if c in status]
+        if not recent:
+            recent = [c for c, it in status.items() if it["status"] == "done"][:STATUS_RECENT_ITEMS]
+        keep += recent[-STATUS_RECENT_ITEMS:]
+    light = {}
+    for cid in keep:
+        it = dict(status[cid])
+        rec = it.get("record") or {}
+        it["record"] = ({"hash": rec.get("hash"), "usage": rec.get("usage"),
+                         "finish_reason": rec.get("finish_reason")} if rec else None)
+        it["output"] = (it.get("output") or "")[:500] or None
+        light[cid] = it
+    job["items_status"] = light
+    return job
+
+
+def _mark_finished(job: dict) -> None:
+    job["_finished_at"] = time.monotonic()
+
+
+def _evict_finished() -> None:
+    """Drop finished runs from memory once FINISHED_JOB_TTL has passed. Only runs nothing
+    can act on any more: signed batches, finished singles and merges. A batch waiting to
+    be signed or retried stays, with its key."""
+    now = time.monotonic()
+    gone = [r for r, j in _jobs.items()
+            if j.get("_finished_at") is not None and now - j["_finished_at"] > FINISHED_JOB_TTL
+            and not (j.get("type") == "batch" and j.get("status") != "done")]
+    for r in gone:
+        del _jobs[r]
+    if gone:
+        _release_memory()
+
+
+async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index: int,
+                       last: bool, is_jsonl: bool) -> dict | None:
+    """Append one piece to its file in the session. On the last piece the joined file is
+    the batch's JSONL (kept as jsonl.jsonl) or becomes an attached file like any other
+    (returned as a ref). Pieces must come in order 0, 1, 2…; anything else is refused."""
+    name = os.path.basename(name or "")
+    if not name and not is_jsonl:
+        raise HTTPException(status_code=400, detail="piece_of (the file's name) is required")
+    key = "jsonl" if is_jsonl else hashlib.sha256(name.lower().encode()).hexdigest()[:32]
+    partial = os.path.join(sdir, f"{key}.partial")
+    have = os.path.getsize(partial) if os.path.exists(partial) else 0
+    count_path = partial + ".count"
+    count = int(open(count_path).read()) if os.path.exists(count_path) else 0
+    if index != count:
+        raise HTTPException(status_code=400,
+                            detail=f"Part {index + 1} of {name or 'the JSONL'} arrived out of order "
+                                   f"(expected part {count + 1}). Submit the batch again.")
+    with open(partial, "ab") as fh:
+        while True:
+            chunk = await up.read(1 << 20)
+            if not chunk:
+                break
+            fh.write(chunk)
+    await up.close()
+    with open(count_path, "w") as fh:
+        fh.write(str(count + 1))
+    if not last:
+        return None
+    os.remove(count_path)
+    if is_jsonl:
+        os.replace(partial, os.path.join(sdir, "jsonl.jsonl"))
+        return None
+    hasher = hashlib.sha256()
+    with open(partial, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            hasher.update(chunk)
+    sha = hasher.hexdigest()
+    blob = os.path.join(sfiles, f"{sha}.bin")
+    if os.path.exists(blob):
+        os.remove(partial)
+    else:
+        os.replace(partial, blob)
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"filename": name, "mime_type": mime, "sha256": sha}
 
 
 # ── Chunked upload staging ────────────────────────────────────────────────────
@@ -1066,6 +1326,11 @@ _sweep_stale_uploads()   # once at startup (import); harmless to repeat per work
 async def batch_uploads(
     files: list[UploadFile] = File(default=[]),
     upload_session: str = Form(""),
+    piece: UploadFile | None = File(None),
+    piece_of: str = Form(""),
+    piece_index: int = Form(0),
+    piece_last: bool = Form(False),
+    piece_is_jsonl: bool = Form(False),
     rid: str = Depends(current_researcher),
 ):
     """Stage a chunk of a large batch's files. Omit upload_session on the first call
@@ -1086,6 +1351,15 @@ async def batch_uploads(
     os.makedirs(sfiles, exist_ok=True)   # also refreshes the session mtime (TTL)
     manifest = _load_upload_manifest(sdir)
     added = []
+    if piece is not None:
+        # One piece of a file too big for one request (Cloudflare refuses bodies over
+        # 100 MB): the JSONL itself, or one big PDF. Pieces arrive in order and are
+        # joined back into the exact original bytes when the last one comes.
+        ref = await _stage_piece(sdir, sfiles, piece, piece_of, piece_index, piece_last, piece_is_jsonl)
+        if ref is not None:
+            _refuse_name_clash(manifest, ref)
+            manifest[ref["filename"].lower()] = ref
+            added.append(ref)
     for up in files:
         ref = await _spool_upload_to_blob(up, sfiles)
         if ref is not None:
@@ -1101,7 +1375,7 @@ async def batch_uploads(
 async def batch_query(
     api_key: str = Form(...),
     researcher_id: str = Form(""),
-    jsonl: UploadFile = File(...),
+    jsonl: UploadFile | None = File(None),
     files: list[UploadFile] = File(default=[]),
     upload_session: str = Form(""),
     model: str = Form(""),
@@ -1121,8 +1395,22 @@ async def batch_query(
     if pdf_mode not in PDF_MODES:
         raise HTTPException(status_code=400, detail=f"Invalid pdf_mode '{pdf_mode}'")
 
-    raw = (await jsonl.read()).decode("utf-8", errors="replace")
-    lines = _parse_jsonl(raw)
+    _evict_finished()
+    if jsonl is not None:
+        raw_bytes = await jsonl.read()
+    else:
+        # A JSONL too big for one request was sent in pieces to the upload session.
+        staged = (os.path.join(_upload_session_dir(upload_session.strip(), must_exist=True, owner=rid),
+                               "jsonl.jsonl") if upload_session.strip() else "")
+        if not staged or not os.path.exists(staged):
+            raise HTTPException(status_code=400, detail="Please include a JSONL file.")
+        raw_bytes = await asyncio.to_thread(lambda: open(staged, "rb").read())
+    raw = raw_bytes.decode("utf-8", errors="replace")
+    del raw_bytes
+    # A big JSONL (100,000 lines) takes seconds to parse; doing it on the event loop froze
+    # every other request meanwhile, which is how submits ended in Cloudflare 524s.
+    lines = await asyncio.to_thread(_parse_jsonl, raw)
+    del raw
 
     # Default model params for every item (a JSONL line's own model_params overrides
     # these per line). temperature/max_tokens are convenience fields; model_params is
@@ -1238,7 +1526,8 @@ async def batch_query(
     }
 
     # Blobs are already on disk; record the initial snapshot so a crash is recoverable.
-    _write_batch_state(_jobs[request_id])
+    # Built here, written in a thread: for a big batch that is tens of MB of JSON.
+    await asyncio.to_thread(_write_batch_state, _jobs[request_id])
 
     asyncio.create_task(_run_batch_items(request_id, list(specs.keys())))
     return {"request_id": request_id}
@@ -1283,6 +1572,11 @@ async def batch_retry(request_id: str, body: RetryRequest | None = None,
             job["_specs"][cid]["pdf_mode"] = pdf_mode
         job["failed"] -= 1
     job.pop("error", None)
+    # The specs changed (PDF method), so write a fresh full snapshot; it also folds the
+    # progress log in. Once per retry, in a thread.
+    async with job.setdefault("_state_lock", asyncio.Lock()):
+        job["_unsaved"] = []
+        await asyncio.to_thread(_write_batch_state, job)
 
     asyncio.create_task(_run_batch_items(request_id, failed_ids))
     return {"request_id": request_id, "retrying": len(failed_ids), "pdf_mode": pdf_mode}
@@ -1495,6 +1789,8 @@ async def merge_records(request: MergeRequest, rid: str = Depends(current_resear
         with open(os.path.join(req_dir, f"{request_id}_receipt.json"), "w") as fh:
             json.dump(receipt, fh, indent=2)
         _jobs[request_id] = _job_from_record(request_id, researcher_id, record, receipt)
+        _write_summary(req_dir, request_id, _summary_of(_jobs[request_id], record))
+        _mark_finished(_jobs[request_id])
 
         return {"request_id": request_id,
                 "merged_id": summary["merged_id"],
@@ -1626,6 +1922,9 @@ def _own_job(request_id: str, rid: str) -> dict | None:
     """The job with this id if it belongs to rid, else None. Someone else's run looks
     exactly like one that doesn't exist, so its id isn't confirmed either."""
     job = _jobs.get(request_id)
+    if job is None and request_id in _disk_jobs:
+        _disk_jobs.move_to_end(request_id)
+        job = _disk_jobs[request_id]
     if job is not None:
         return job if job.get("researcher_id") == rid else None
     job = _load_job_from_disk(request_id, rid)
@@ -1656,17 +1955,25 @@ def _load_job_from_disk(request_id: str, rid: str | None = None) -> dict | None:
                             receipt = json.load(f)
                     job = _job_from_record(request_id, rec.get("researcher_id", researcher.name),
                                            rec, receipt)
+                    del rec
+                    if job.get("type") == "batch":
+                        _lighten_batch(job)
+                    # A finished run: cache a few, so a repeat lookup is instant without
+                    # every run ever opened staying in memory.
+                    _disk_jobs[request_id] = job
+                    while len(_disk_jobs) > DISK_JOB_CACHE_SIZE:
+                        _disk_jobs.popitem(last=False)
+                    return job
                 elif os.path.exists(state_path):
                     # An interrupted batch (no signed record yet): recover it as
                     # awaiting_finalize so it can be finalized or retried after a restart.
-                    with open(state_path) as f:
-                        state = json.load(f)
+                    state = _read_batch_state(state_path)
                     if not state.get("researcher_id"):
                         state["researcher_id"] = researcher.name
                     job = _job_from_state(request_id, state, sub.path)
                 else:
                     continue
-                _jobs[request_id] = job   # cache so next poll is instant
+                _jobs[request_id] = job   # live again: it can be signed or retried
                 return job
             except Exception:
                 continue
@@ -1675,6 +1982,7 @@ def _load_job_from_disk(request_id: str, rid: str | None = None) -> dict | None:
 
 @app.get("/api/job/{request_id}")
 async def get_job(request_id: str, rid: str = Depends(current_researcher)):
+    _evict_finished()
     job = _own_job(request_id, rid)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found. The server may have been restarted while this job was still running.")
@@ -1713,16 +2021,12 @@ def _jobs_named(key: str, rid: str) -> list[tuple[str, str]]:
             else:
                 continue
             for cand in candidates:
-                try:
-                    with open(cand.path) as f:
-                        rec = json.load(f)
-                except Exception:
+                # The small summary file beside the record, not the record itself: a big
+                # batch's record is tens of MB, and this runs for every lookup by name.
+                summ = _disk_summary(os.path.dirname(cand.path), cand.path, researcher.name)
+                if not summ or summ.get("name_key") != key:
                     continue
-                if _record_name(rec) != key or not rec.get("request_id"):
-                    continue
-                found.setdefault(rec["request_id"],
-                                 rec.get("finalized_at") or rec.get("created_at")
-                                 or rec.get("timestamp") or "")
+                found.setdefault(summ["request_id"], summ.get("sort_key") or "")
 
     return sorted(((sk, r_id) for r_id, sk in found.items()))
 
@@ -1798,6 +2102,7 @@ async def list_jobs(researcher_id: str = "", rid: str = Depends(current_research
     batches on disk (which survive a server restart). Newest first."""
     _same_researcher(researcher_id, rid)
     researcher_id = rid
+    _evict_finished()
 
     summaries: dict[str, dict] = {}        # keyed by request_id
     for job in _jobs.values():
@@ -1807,47 +2112,48 @@ async def list_jobs(researcher_id: str = "", rid: str = Depends(current_research
     researcher_dir = os.path.join(LOG_DIR, researcher_id)
     if os.path.isdir(researcher_dir):
         for sub in os.scandir(researcher_dir):
-            # Every finished request is a folder holding <request_id>_record.json.
+            # Every finished request is a folder holding <request_id>_record.json, and a
+            # small <request_id>_summary.json that this reads instead of the record.
             if not sub.is_dir():
                 continue
             entries = list(os.scandir(sub.path))
             recs = [e for e in entries if e.is_file() and e.name.endswith("_record.json")]
             if not recs:
-                # No signed record yet — surface an interrupted batch from its resume state.
+                # No signed record yet: an interrupted batch, listed from its small meta
+                # file (or, for one saved before those existed, its resume state).
+                metas = [e for e in entries if e.is_file() and e.name.endswith("_meta.json")]
                 states = [e for e in entries if e.is_file() and e.name.endswith("_state.json")]
-                if not states:
-                    continue
                 try:
-                    with open(states[0].path) as f:
-                        st = json.load(f)
+                    if metas:
+                        with open(metas[0].path) as f:
+                            m = json.load(f)
+                    elif states:
+                        st = _read_batch_state(states[0].path)
+                        items = st.get("items", {})
+                        done = sum(1 for v in items.values() if v.get("status") == "done")
+                        m = {**st, "completed": done, "failed": len(items) - done,
+                             "requested_count": st.get("requested_count", len(items))}
+                    else:
+                        continue
                 except Exception:
                     continue
-                req = st.get("request_id")
+                req = m.get("request_id")
                 if not req or req in summaries:
                     continue
-                items = st.get("items", {})
-                done = sum(1 for v in items.values() if v.get("status") == "done")
                 summaries[req] = {
                     "request_id": req, "type": "batch", "status": "awaiting_finalize",
-                    "created_at": st.get("created_at"), "batch_name": st.get("batch_name"),
-                    "model": st.get("model_default"),
-                    "requested_count": st.get("requested_count", len(items)),
-                    "completed": done, "failed": len(items) - done,
+                    "created_at": m.get("created_at"), "batch_name": m.get("batch_name"),
+                    "model": m.get("model_default"),
+                    "requested_count": m.get("requested_count"),
+                    "completed": m.get("completed"),
+                    "failed": (m.get("requested_count") or 0) - (m.get("completed") or 0),
                 }
                 continue
-            try:
-                with open(recs[0].path) as f:
-                    rec = json.load(f)
-            except Exception:
-                continue
-            req = rec.get("request_id")
-            if not req or req in summaries:
+            summ = _disk_summary(sub.path, recs[0].path, researcher_id)
+            if not summ or summ["request_id"] in summaries:
                 continue               # the live in-memory copy already covers it
-            # Build the summary through the same two functions the in-memory branch
-            # uses, so a job reads identically whether it is live or reloaded from
-            # disk — and so every record kind is handled in exactly one place.
-            summaries[req] = _job_summary(
-                _job_from_record(req, rec.get("researcher_id") or researcher_id, rec, {}))
+            summaries[summ["request_id"]] = {k: v for k, v in summ.items()
+                                             if k not in ("name_key", "sort_key")}
 
     return sorted(summaries.values(), key=lambda s: s.get("created_at") or "", reverse=True)
 
