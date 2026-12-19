@@ -2158,6 +2158,34 @@ def _record_name(rec: dict) -> str:
             or rec.get("merge_name") or "").strip().lower()
 
 
+def _unsigned_batch_meta(entry, inside) -> dict | None:
+    """request_id, batch_name and created_at of an unsigned batch's folder, if it is one."""
+    for e in inside:
+        if e.name.endswith("_meta.json"):
+            try:
+                with open(e.path) as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return None
+    for e in inside:
+        if e.name.endswith("_state.json"):
+            try:
+                st = _read_batch_state(e.path)
+            except (OSError, ValueError):
+                return None
+            m = {k: st.get(k) for k in ("request_id", "batch_name", "created_at", "model_default",
+                                        "requested_count")}
+            items = st.get("items", {})
+            m["completed"] = sum(1 for v in items.values() if v.get("status") == "done")
+            m["failed"] = len(items) - m["completed"]
+            try:   # write the meta file now, so this full read happens only once
+                _write_json_atomic(os.path.join(entry.path, f"{m['request_id']}_meta.json"), m)
+            except OSError:
+                pass
+            return m
+    return None
+
+
 def _jobs_named(key: str, rid: str) -> list[tuple[str, str]]:
     """Every one of rid's jobs whose name matches `key`, as (sort_key, request_id),
     newest last. Only rid's own runs are searched, so a common name like "reviews"
@@ -2175,9 +2203,17 @@ def _jobs_named(key: str, rid: str) -> list[tuple[str, str]]:
             # it flat in the researcher folder, so both layouts are searched.
             if entry.is_dir():
                 try:
-                    candidates = [e for e in os.scandir(entry.path)
-                                  if e.is_file() and e.name.endswith("_record.json")]
+                    inside = [e for e in os.scandir(entry.path) if e.is_file()]
                 except OSError:
+                    continue
+                candidates = [e for e in inside if e.name.endswith("_record.json")]
+                if not candidates:
+                    # Not signed yet (waiting to be signed or retried, maybe after a
+                    # restart): matched by the name in its small meta file, or, for one
+                    # saved before those existed, its resume state when the folder name fits.
+                    m = _unsigned_batch_meta(entry, inside)
+                    if m and (m.get("batch_name") or "").strip().lower() == key and m.get("request_id"):
+                        found.setdefault(m["request_id"], m.get("created_at") or "")
                     continue
             elif entry.is_file() and entry.name.endswith("_record.json"):
                 candidates = [entry]
@@ -2284,21 +2320,8 @@ async def list_jobs(researcher_id: str = "", rid: str = Depends(current_research
             if not recs:
                 # No signed record yet: an interrupted batch, listed from its small meta
                 # file (or, for one saved before those existed, its resume state).
-                metas = [e for e in entries if e.is_file() and e.name.endswith("_meta.json")]
-                states = [e for e in entries if e.is_file() and e.name.endswith("_state.json")]
-                try:
-                    if metas:
-                        with open(metas[0].path) as f:
-                            m = json.load(f)
-                    elif states:
-                        st = _read_batch_state(states[0].path)
-                        items = st.get("items", {})
-                        done = sum(1 for v in items.values() if v.get("status") == "done")
-                        m = {**st, "completed": done, "failed": len(items) - done,
-                             "requested_count": st.get("requested_count", len(items))}
-                    else:
-                        continue
-                except Exception:
+                m = _unsigned_batch_meta(sub, [e for e in entries if e.is_file()])
+                if not m:
                     continue
                 req = m.get("request_id")
                 if not req or req in summaries:
