@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
@@ -559,7 +559,10 @@ def _build_record(model: str, model_params: dict, prompt: str,
     """
     choices = data.get("choices") or []
     if not choices:
-        raise ItemError(None, "Model returned no choices", retryable=False)
+        names = ", ".join(f.filename for f in files or [])
+        raise ItemError(None, "The model returned no answer." + (
+            f" It may not be able to read this kind of file ({names}); try a model that accepts "
+            "it, or convert the file to PDF or text." if names else ""), retryable=False)
     choice = choices[0]
     output_text = (choice.get("message") or {}).get("content")
     finish_reason = choice.get("finish_reason", "")
@@ -713,6 +716,10 @@ async def query(request: QueryRequest, rid: str = Depends(current_researcher)):
         raise HTTPException(status_code=400, detail="prompt is required and must be non-empty")
     if request.pdf_mode and request.pdf_mode not in PDF_MODES:
         raise HTTPException(status_code=400, detail=f"Invalid pdf_mode '{request.pdf_mode}'")
+    empty = [f.filename for f in request.files if not f.data_b64.strip()]
+    if empty:
+        raise HTTPException(status_code=400, detail=f"{', '.join(empty)} {'is' if len(empty) == 1 else 'are'} "
+                                                    "empty (0 bytes), so there is nothing to send. Check the file.")
     query_name = " ".join(request.query_name.split())[:80]   # collapse whitespace, cap length
     _evict_finished()
 
@@ -1099,6 +1106,9 @@ def _load_files_from_refs(batch_dir: str, file_refs: list | None) -> list:
                 f"{ref.get('filename', 'An attached file')} is no longer on the server (the files "
                 f"of a batch left unsigned are removed after {UNSIGNED_FILES_DAYS:g} days). Sign "
                 "the finished requests, or submit the failed ones again as a new batch."))
+        if os.path.getsize(blob) == 0:
+            raise ItemError(None, f"{ref.get('filename', 'An attached file')} is empty (0 bytes), "
+                                  "so there is nothing to send. Check the file and submit it again.")
         with open(blob, "rb") as fh:
             out.append(FileAttachment(
                 filename=ref.get("filename", "file"),
@@ -1847,14 +1857,40 @@ async def download_job(request_id: str, rid: str = Depends(current_researcher)):
     rec_path, rcpt_path = _record_and_receipt_paths(request_id, job)
     if not os.path.exists(rec_path):
         raise HTTPException(status_code=404, detail="Record file not found on disk")
-    with open(rec_path) as f:
-        record = json.load(f)
-    receipt = {}
-    if os.path.exists(rcpt_path):
-        with open(rcpt_path) as f:
-            receipt = json.load(f)
-    return {"request_id": request_id, "researcher_id": job.get("researcher_id"),
-            "record": record, "receipt": receipt}
+    # The files are sent as they are on disk, wrapped in the reply's JSON, instead of being
+    # parsed and re-encoded: a big record is hundreds of MB and that took GBs of memory.
+    head = json.dumps({"request_id": request_id, "researcher_id": job.get("researcher_id")})[:-1]
+
+    def body():
+        yield (head + ', "record": ').encode()
+        with open(rec_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                yield chunk
+        yield b', "receipt": '
+        if os.path.exists(rcpt_path):
+            with open(rcpt_path, "rb") as fh:
+                yield fh.read()
+        else:
+            yield b"{}"
+        yield b"}"
+    return StreamingResponse(body(), media_type="application/json")
+
+
+@app.get("/api/job/{request_id}/{which}.json")
+async def download_file(request_id: str, which: str, rid: str = Depends(current_researcher)):
+    """One of a finished run's two files exactly as stored: record or receipt. What the
+    page and the CLI download, so a big record is never held in memory on either side."""
+    if which not in ("record", "receipt"):
+        raise HTTPException(status_code=404, detail="Not found")
+    job = _own_job(request_id, rid)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if job.get("status") != "done":
+        raise HTTPException(status_code=409, detail="Request is not finished yet")
+    path = _record_and_receipt_paths(request_id, job)[0 if which == "record" else 1]
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail=f"The {which} file is missing on the server.")
+    return FileResponse(path, media_type="application/json")
 
 
 # ── Merge ─────────────────────────────────────────────────────────────────────
@@ -1957,48 +1993,82 @@ async def merge_records(request: MergeRequest, rid: str = Depends(current_resear
                 fh.write(raw)
             paths.append(p)
 
-        out_dir = os.path.join(tmp, "out")
+        # It runs in a worker thread: merging 100,000+ requests reads and writes hundreds of
+        # MB of JSON, which on the event loop stalled every other request for a minute.
+        request_id = _new_request_id()
+        req_dir = os.path.join(LOG_DIR, researcher_id, _request_dirname(merge_name or None, request_id))
         try:
-            summary = merge_mod.merge(paths, [], out_dir, sk=_sk)
+            light, receipt, summary = await asyncio.to_thread(
+                _merge_to_disk, paths, os.path.join(tmp, "out"), request_id, researcher_id,
+                merge_name, req_dir)
         except merge_mod.MergeError as e:
             # Covers unreadable/non-JSON files too — merge.py's _load turns those into
             # a MergeError. The message is written for humans; pass it through untouched.
             raise HTTPException(status_code=400, detail=str(e))
+        finally:
+            _release_memory()
 
-        with open(summary["record_path"]) as fh:
-            record = json.load(fh)
-        with open(summary["receipt_path"]) as fh:
-            receipt = json.load(fh)
+        job = _merged_job(request_id, researcher_id, light, receipt, summary["item_count"])
+        _jobs[request_id] = job
+        _write_summary(req_dir, request_id, _summary_of(job, light))
+        _mark_finished(job)
 
-        # File the merge like any other run so it shows up in My Jobs, can be merged
-        # again, and can be re-downloaded later. It gets a normal 12-hex request_id
-        # rather than reusing merged_id (8 hex, derived from content) so every folder,
-        # lookup, and download path stays uniform.
-        request_id = _new_request_id()
-        record["request_id"] = request_id
-        record["researcher_id"] = researcher_id
-        receipt["request_id"] = request_id
-        if merge_name:
-            record["merge_name"] = merge_name
-
-        req_dir = os.path.join(LOG_DIR, researcher_id,
-                               _request_dirname(merge_name or None, request_id))
-        os.makedirs(req_dir, exist_ok=True)
-        with open(os.path.join(req_dir, f"{request_id}_record.json"), "w") as fh:
-            json.dump(record, fh, indent=2)
-        with open(os.path.join(req_dir, f"{request_id}_receipt.json"), "w") as fh:
-            json.dump(receipt, fh, indent=2)
-        _jobs[request_id] = _job_from_record(request_id, researcher_id, record, receipt)
-        _write_summary(req_dir, request_id, _summary_of(_jobs[request_id], record))
-        _mark_finished(_jobs[request_id])
-
+        # The record itself can be hundreds of MB, so the reply carries its outline (the
+        # sources without their requests); the files are downloaded separately.
         return {"request_id": request_id,
                 "merged_id": summary["merged_id"],
                 "item_count": summary["item_count"],
                 "source_count": summary["source_count"],
-                "record": record, "receipt": receipt}
+                "record": light, "receipt": receipt}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _merge_to_disk(paths, out_dir, request_id, researcher_id, merge_name, req_dir):
+    """Merge, sign, and file the result under req_dir. Returns (outline of the record,
+    receipt, merge summary). Runs in a worker thread."""
+    summary = merge_mod.merge(paths, [], out_dir, sk=_sk)
+    with open(summary["record_path"]) as fh:
+        record = json.load(fh)
+    with open(summary["receipt_path"]) as fh:
+        receipt = json.load(fh)
+    # File the merge like any other run so it shows up in My Jobs, can be merged
+    # again, and can be re-downloaded later. It gets a normal 12-hex request_id
+    # rather than reusing merged_id (8 hex, derived from content) so every folder,
+    # lookup, and download path stays uniform.
+    record["request_id"] = request_id
+    record["researcher_id"] = researcher_id
+    receipt["request_id"] = request_id
+    if merge_name:
+        record["merge_name"] = merge_name
+    os.makedirs(req_dir, exist_ok=True)
+    with open(os.path.join(req_dir, f"{request_id}_record.json"), "w") as fh:
+        json.dump(record, fh, indent=2)
+    with open(os.path.join(req_dir, f"{request_id}_receipt.json"), "w") as fh:
+        json.dump(receipt, fh, indent=2)
+    return _record_outline(record), receipt, summary
+
+
+def _record_outline(rec: dict) -> dict:
+    """A record without its requests: what the page shows about a merge (its sources,
+    their names and counts). Kept in memory and sent in replies instead of the record,
+    which for a big merge is hundreds of MB."""
+    out = {k: v for k, v in rec.items() if k not in ("items", "records", "output", "prompt")}
+    if isinstance(rec.get("records"), dict):
+        out["records"] = {k: _record_outline(v) for k, v in rec["records"].items()}
+    out["request_count"] = len(verify.all_items(rec)) if verify.detect_mode(rec) != "single" else 1
+    return out
+
+
+def _merged_job(request_id, researcher_id, outline, receipt, item_count) -> dict:
+    return {
+        "request_id": request_id, "type": "merged", "status": "done",
+        "created_at": outline.get("created_at"), "researcher_id": researcher_id,
+        "merge_name": outline.get("merge_name"), "merged_id": outline.get("merged_id"),
+        "source_count": outline.get("source_count", len(outline.get("records") or {})),
+        "item_count": item_count, "record": outline, "receipt": receipt,
+        "signature": receipt.get("signature"), "output": None,
+    }
 
 
 # ── Job status + log ──────────────────────────────────────────────────────────
@@ -2016,14 +2086,9 @@ def _job_from_record(request_id: str, researcher_id: str, rec: dict, receipt: di
 
     if kind == "merged":
         source_count, item_count = _merged_summary(rec)
-        return {
-            "request_id": request_id, "type": "merged", "status": "done",
-            "created_at": rec.get("created_at"), "researcher_id": researcher_id,
-            "merge_name": rec.get("merge_name"), "merged_id": rec.get("merged_id"),
-            "source_count": source_count, "item_count": item_count,
-            "record": rec, "receipt": receipt,
-            "signature": receipt.get("signature"), "output": None,
-        }
+        job = _merged_job(request_id, researcher_id, _record_outline(rec), receipt, item_count)
+        job["source_count"] = source_count
+        return job
 
     if kind == "batch":
         items_status: dict = {}

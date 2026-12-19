@@ -1951,6 +1951,7 @@
     return 'single';
   }
   function requestCount(r) {
+    if (r && r.request_count != null) return r.request_count;   // a merge's outline from the server
     const k = recordKind(r);
     if (k === 'merged') return Object.values(r.records).reduce((n, src) => n + requestCount(src), 0);
     if (k === 'batch')  return (r.items || []).length;
@@ -2000,10 +2001,10 @@
   }
 
   document.getElementById('mjDownloadRecordBtn').addEventListener('click', () => {
-    if (lastMerged) triggerDownload(`${fileStem(lastMerged.record, lastMerged.id)}_record.json`, JSON.stringify(lastMerged.record, null, 2));
+    if (lastMerged) downloadOneFromServer(lastMerged.id, 'record', `${fileStem(lastMerged.record, lastMerged.id)}_record.json`);
   });
   document.getElementById('mjDownloadReceiptBtn').addEventListener('click', () => {
-    if (lastMerged) triggerDownload(`${fileStem(lastMerged.record, lastMerged.id)}_receipt.json`, JSON.stringify(lastMerged.receipt, null, 2));
+    if (lastMerged) downloadOneFromServer(lastMerged.id, 'receipt', `${fileStem(lastMerged.record, lastMerged.id)}_receipt.json`);
   });
 
   // ── Render output (batch) ───────────────────────────────────────────────────
@@ -2091,10 +2092,7 @@
       dlBtn.title = 'Saves the two files you publish, the batch record with every answer in it and the receipt with its signature.';
       dlBtn.addEventListener('click', async () => {
         try {
-          const res  = await apiFetch(`/api/job/${encodeURIComponent(job.request_id)}/download`);
-          const data = await res.json();
-          if (!res.ok) { alert(data.detail || 'Download failed'); return; }
-          await downloadPair(data.request_id, data.record, data.receipt);
+          await downloadFromServer(job.request_id, fileStem(job, job.request_id));
         } catch (e) { alert('Download failed: ' + e); }
       });
       actions.append(dlBtn);
@@ -2233,6 +2231,22 @@
   // Save a record and its receipt together. Two downloads fired in the same instant get
   // collapsed by Chrome into just the last one, which is why only the receipt arrived.
   // A short gap puts them in separate turns so both go through.
+  // A finished run's two files, fetched exactly as the server stores them. A big batch or
+  // merge is hundreds of MB, too much to parse and re-encode in the tab.
+  async function downloadOneFromServer(id, which, filename) {
+    try {
+      const res = await apiFetch(`/api/job/${encodeURIComponent(id)}/${which}.json`);
+      if (!res.ok) { alert(errorMessage(res, await readResponse(res))); return false; }
+      downloadBlob(await res.blob(), filename);
+      return true;
+    } catch (e) { alert('The download failed: ' + e); return false; }
+  }
+  async function downloadFromServer(id, stem) {
+    if (!await downloadOneFromServer(id, 'record', `${stem}_record.json`)) return;
+    await new Promise(r => setTimeout(r, 400));   // see downloadPair
+    await downloadOneFromServer(id, 'receipt', `${stem}_receipt.json`);
+  }
+
   async function downloadPair(id, record, receipt) {
     const stem = fileStem(record, id);
     triggerDownload(`${stem}_record.json`, JSON.stringify(record, null, 2));

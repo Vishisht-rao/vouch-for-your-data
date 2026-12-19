@@ -538,26 +538,33 @@ def _save_locally(args, request_id, out_dir=None):
     are called <name>_record.json and <name>_receipt.json, falling back to the request
     id when the run has no name."""
     with _client(args) as c:
-        r = c.get(f"/api/job/{request_id}/download")
-    if r.status_code != 200:
-        _die(_api_error(r))
-    data = r.json()
-    req = data["request_id"]
-    rec = data.get("record") or {}
-    # Mirror the server's folder naming: <name>_<request_id>, where the name is the
-    # batch name, query name, or merge name, whichever kind of run this is.
-    name = _safe_name(rec.get("batch_name") or rec.get("query_name") or rec.get("merge_name"))
-    folder = f"{name}_{req}" if name else req
-    base = out_dir or os.path.join("logs", data.get("researcher_id") or "")
-    dest = os.path.join(base, folder)
-    os.makedirs(dest, exist_ok=True)
-    stem = name or req
-    rec_path = os.path.join(dest, f"{stem}_record.json")
-    rcpt_path = os.path.join(dest, f"{stem}_receipt.json")
-    with open(rec_path, "w") as f:
-        json.dump(data["record"], f, indent=2)
-    with open(rcpt_path, "w") as f:
-        json.dump(data.get("receipt") or {}, f, indent=2)
+        info = c.get(f"/api/job/{request_id}")
+        if info.status_code != 200:
+            _die(_api_error(info))
+        job = info.json()
+        req = job.get("request_id") or request_id
+        # Mirror the server's folder naming: <name>_<request_id>, where the name is the
+        # batch name, query name, or merge name, whichever kind of run this is.
+        rec = job.get("record") or {}
+        name = _safe_name(job.get("batch_name") or job.get("query_name") or job.get("merge_name")
+                          or rec.get("batch_name") or rec.get("query_name") or rec.get("merge_name"))
+        folder = f"{name}_{req}" if name else req
+        base = out_dir or os.path.join("logs", job.get("researcher_id") or "")
+        dest = os.path.join(base, folder)
+        os.makedirs(dest, exist_ok=True)
+        stem = name or req
+        rec_path = os.path.join(dest, f"{stem}_record.json")
+        rcpt_path = os.path.join(dest, f"{stem}_receipt.json")
+        # Stream each file to disk as the server stores it: a big record is hundreds of MB.
+        for which, path in (("record", rec_path), ("receipt", rcpt_path)):
+            with c.stream("GET", f"/api/job/{req}/{which}.json") as r:
+                if r.status_code != 200:
+                    r.read()
+                    _die(_api_error(r))
+                with open(path + ".part", "wb") as fh:
+                    for chunk in r.iter_bytes():
+                        fh.write(chunk)
+            os.replace(path + ".part", path)
     return rec_path, rcpt_path
 
 
