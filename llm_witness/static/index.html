@@ -948,6 +948,9 @@
   // Takes the element so each tab can own its banner: #status is inside tab-new and is
   // hidden whenever another tab is showing, so the Merge tab writes to #mergeStatus.
   function setStatusOn(el, type, msg) {
+    // clearStatusOn hides the banner with an inline style, which beats the stylesheet's
+    // .loading/.error rules, so undo it here or every message after a clear stays hidden.
+    el.style.display = '';
     el.className = type;
     el.textContent = msg;                               // textContent auto-escapes msg
     if (type === 'loading') {
