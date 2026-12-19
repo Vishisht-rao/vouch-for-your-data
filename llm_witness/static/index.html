@@ -1749,6 +1749,19 @@
       const jsonlTooBig = jsonlBlob.size > UPLOAD_CHUNK_LIMIT;
       let uploadSession = '';
       if (jsonlTooBig || (batchFiles.length && totalBytes > UPLOAD_CHUNK_LIMIT)) {
+        // A big upload takes a while, so check the API key first rather than after it.
+        setStatus('loading', 'Checking your API key…');
+        try {
+          const kr = await apiFetch('/api/check-key', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                        body: JSON.stringify({ api_key }) });
+          if (!kr.ok) {
+            const msg = errorMessage(kr, await readResponse(kr));
+            setStatus('error', msg);
+            noteRun({ status: 'error', error: msg, hint: 'Nothing was uploaded. Fix the key, then submit again.' });
+            submitBatchBtn.disabled = false;
+            return;
+          }
+        } catch (e) { /* the batch itself will report a key problem */ }
         uploadSession = await stageFilesInChunks(batchFiles, jsonlTooBig ? jsonlBlob : null, jsonlFilename);
         if (uploadSession === null) {                       // error already shown
           noteRun({ status: 'error', error: statusEl.textContent || 'Uploading the files failed.',

@@ -487,6 +487,34 @@ def _extract_error_message(resp: httpx.Response) -> str:
     return f"OpenRouter {resp.status_code}: {resp.text[:500]}"
 
 
+def _fatal_message(status: int, message: str) -> str:
+    """OpenRouter's own words for a key problem ("User not found") don't say what to do."""
+    plain = {
+        401: "OpenRouter didn't accept your API key. Check that you copied the whole key "
+             "(it starts with sk-or-v1-) from https://openrouter.ai/keys.",
+        402: "Your OpenRouter account is out of credit. Add credit at "
+             "https://openrouter.ai/settings/credits, then use Retry failed.",
+        403: "OpenRouter refused this API key. It may be disabled, or over its spending limit "
+             "(see https://openrouter.ai/keys).",
+    }.get(status)
+    return f"{plain} ({message})" if plain else message
+
+
+async def _refuse_bad_key(api_key: str) -> None:
+    """Check the key once before a batch starts: OpenRouter's key endpoint is free, and a
+    wrong key otherwise shows up only after the batch is running. Skipped if OpenRouter
+    can't be reached (the run itself then reports what happens)."""
+    if "openrouter.ai" not in OPENROUTER_URL:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get("https://openrouter.ai/api/v1/key", headers=_openrouter_headers(api_key))
+    except httpx.HTTPError:
+        return
+    if r.status_code in FATAL_STATUS:
+        raise HTTPException(status_code=400, detail=_fatal_message(r.status_code, _extract_error_message(r)))
+
+
 def _parse_retry_after(resp: httpx.Response):
     val = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
     if not val:
@@ -510,7 +538,7 @@ async def _post_openrouter(client: httpx.AsyncClient, api_key: str, body: dict) 
     status = resp.status_code
     message = _extract_error_message(resp)
     if status in FATAL_STATUS:
-        raise ItemError(status, message, retryable=False, fatal=True)
+        raise ItemError(status, _fatal_message(status, message), retryable=False, fatal=True)
     raise ItemError(status, message, retryable=(status in RETRYABLE_STATUS),
                     retry_after=_parse_retry_after(resp))
 
@@ -816,7 +844,8 @@ def _stop_if_all_failing(job: dict, run: dict, message: str, abort: asyncio.Even
     if len(run["failures"]) == EARLY_STOP_AFTER and len(set(run["failures"])) == 1:
         job["error"] = (f"Stopped early: the first {EARLY_STOP_AFTER} requests all failed with the "
                         f"same error, so the rest would most likely fail too and cost you for nothing. "
-                        f"The error was: {message} Fix the cause and submit the batch again. If you "
+                        f"The error was: {message.rstrip()}{'' if message.rstrip().endswith(('.', '!', '?')) else '.'} "
+                        f"Fix the cause and submit the batch again. If you "
                         f"want to run the remaining requests anyway, use Retry failed.")
         abort.set()
 
@@ -1521,6 +1550,19 @@ async def _stage_upload(sdir, sfiles, session, files, piece, piece_of, piece_ind
     return {"upload_session": session, "added": added, "total": len(manifest)}
 
 
+class KeyCheckRequest(BaseModel):
+    api_key: str
+
+
+@app.post("/api/check-key")
+async def check_key(body: KeyCheckRequest, rid: str = Depends(current_researcher)):
+    """Lets the page and the CLI check the OpenRouter key before uploading anything big."""
+    if not body.api_key.strip():
+        raise HTTPException(status_code=400, detail="Enter your OpenRouter API key.")
+    await _refuse_bad_key(body.api_key.strip())
+    return {"ok": True}
+
+
 @app.post("/api/batch-query")
 async def batch_query(
     api_key: str = Form(...),
@@ -1540,6 +1582,7 @@ async def batch_query(
     researcher_id = rid
     if not api_key.strip():
         raise HTTPException(status_code=400, detail="api_key is required and must be non-empty")
+    await _refuse_bad_key(api_key.strip())
     batch_name = " ".join(batch_name.split())[:80]   # collapse whitespace, cap length
     pdf_mode = (pdf_mode or "auto").strip()
     if pdf_mode not in PDF_MODES:

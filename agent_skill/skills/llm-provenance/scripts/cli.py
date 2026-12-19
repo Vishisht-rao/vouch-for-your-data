@@ -44,6 +44,7 @@ own IDs. A forgotten password is reset with `reset-password`.
 import argparse
 import base64
 import csv
+import difflib
 import getpass
 import json
 import mimetypes
@@ -205,7 +206,7 @@ def _check_jsonl_before_upload(jsonl_bytes, files):
     """Check the JSONL here, before anything is uploaded: a typo in one file name used to
     surface only after every file had gone up, which for a few GB of PDFs is a long wait."""
     have = {_name_key(os.path.basename(f)) for f in files}
-    bad_json, missing = [], []
+    bad_json, missing, models = [], [], set()
     try:
         text = jsonl_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as e:
@@ -224,6 +225,8 @@ def _check_jsonl_before_upload(jsonl_bytes, files):
         if not isinstance(obj, dict):
             bad_json.append(f"line {n}: each line must be a JSON object")
             continue
+        if obj.get("model"):
+            models.add(str(obj["model"]))
         for ref in obj.get("files") or []:
             if _name_key(os.path.basename(str(ref))) not in have:
                 missing.append((n, obj.get("custom_id"), str(ref)))
@@ -238,6 +241,27 @@ def _check_jsonl_before_upload(jsonl_bytes, files):
         _die(f"{len(missing):,} file name(s) in the JSONL match none of the files you gave, so "
              f"nothing was uploaded:\n{shown}{more}\nCheck the spelling, or add the missing files "
              f"with --files.")
+    return models
+
+
+def _check_models(models):
+    """Stop before submitting when a model isn't on OpenRouter, the way the website does,
+    with the closest real names. Skipped if OpenRouter's public model list can't be read."""
+    models = {m for m in models if m}
+    if not models:
+        return
+    try:
+        r = httpx.get("https://openrouter.ai/api/v1/models", timeout=15)
+        known = {m["id"] for m in r.json()["data"]}
+    except Exception:
+        return
+    for m in sorted(models - known):
+        # A name without its provider ("gpt-5" for "openai/gpt-5") first, then near spellings.
+        close = sorted(k for k in known if k.endswith("/" + m))[:3] or \
+            difflib.get_close_matches(m, sorted(known), n=3, cutoff=0.6)
+        hint = f" Did you mean {' or '.join(close)}?" if close else ""
+        _die(f"{m!r} is not a model on OpenRouter.{hint} Model IDs are listed at "
+             f"https://openrouter.ai/models. Nothing was submitted.")
 
 
 def _refuse_same_names(files):
@@ -555,6 +579,7 @@ def cmd_query(args):
     prompt = _read_prompt(args.prompt, args.prompt_file)
     if not prompt or not prompt.strip():
         _die("a prompt is required — pass --prompt, --prompt-file FILE, or --prompt-file - (stdin)")
+    _check_models({args.model})
 
     body = {
         "api_key": api_key,
@@ -623,7 +648,8 @@ def cmd_batch(args):
         with open(args.jsonl, "rb") as f:
             jsonl_bytes = f.read()
         jsonl_name = os.path.basename(args.jsonl)
-        _check_jsonl_before_upload(jsonl_bytes, files)
+        line_models = _check_jsonl_before_upload(jsonl_bytes, files)
+        _check_models(line_models | {args.model or ""})
     else:
         # "same prompt for every file" helper mode
         prompt = _read_prompt(args.prompt, args.prompt_file)
@@ -633,6 +659,7 @@ def cmd_batch(args):
             _die("the --prompt/--prompt-file batch mode needs --files (one request per file)")
         if not args.model:
             _die("--model is required in the --prompt/--files batch mode")
+        _check_models({args.model})
         jsonl_bytes = _build_helper_jsonl(prompt, files)
         jsonl_name = "batch.jsonl"
 
@@ -650,6 +677,10 @@ def cmd_batch(args):
     jsonl_too_big = bool(args.jsonl) and len(jsonl_bytes) > UPLOAD_CHUNK_LIMIT
     with _client(args) as c:
         if jsonl_too_big or (files and sum(os.path.getsize(p) for p in files) > UPLOAD_CHUNK_LIMIT):
+            # A big upload takes a while, so check the API key first rather than after it.
+            kr = c.post("/api/check-key", json={"api_key": api_key})
+            if kr.status_code not in (200, 404):      # 404: an older server without the check
+                _die(_api_error(kr) + "\nNothing was uploaded.")
             # Too big for one request under an upstream proxy's body cap (Cloudflare's
             # 100 MB): stage everything in size-bounded requests first, then create the
             # batch from them (this final request carries the JSONL only if it is small).
