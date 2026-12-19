@@ -2067,7 +2067,7 @@
           let codeTag, meaning;
           if (aborted) {
             codeTag = `<code style="color:#888;">[not run]</code> `;
-            meaning = `<span style="${italic}">: this item did not run because the batch was cancelled. Use "Retry failed" to run it.</span>`;
+            meaning = `<span style="${italic}">: this item did not run because the batch was stopped before reaching it. Use "Retry failed" to run it.</span>`;
           } else if (pdfParse) {
             codeTag = `<code style="color:#c0392b;">[PDF]</code> `;
             meaning = `<span style="${italic}">: the free readers could not open this PDF. Switch <strong>PDF method</strong> to <strong>Mistral OCR</strong> or <strong>Local text extraction</strong>, then hit "Retry failed".</span>`;

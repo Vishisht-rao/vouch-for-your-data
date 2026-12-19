@@ -86,6 +86,10 @@ PDF_PARSER_ENGINE = "cloudflare-ai"
 
 # Batch tuning
 BATCH_CONCURRENCY = int(os.environ.get("BATCH_CONCURRENCY", "5"))   # simultaneous in-flight calls; lower on small instances
+# When the first this-many requests of a run all fail the same way and none succeeds, the
+# rest would almost surely fail too (a wrong setting), so the run stops instead of
+# spending the researcher's money on every remaining line.
+EARLY_STOP_AFTER = int(os.environ.get("EARLY_STOP_AFTER", "20"))
 MAX_ATTEMPTS = 3               # total attempts per item for transient failures
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 FATAL_STATUS = {401, 402, 403}  # bad key / no credits — almost certainly global
@@ -523,9 +527,17 @@ def _build_record(model: str, model_params: dict, prompt: str,
         raise ItemError(None, "Model returned no choices", retryable=False)
     choice = choices[0]
     output_text = (choice.get("message") or {}).get("content")
-    if output_text is None:
-        raise ItemError(None, "Model returned empty content", retryable=False)
     finish_reason = choice.get("finish_reason", "")
+    if not output_text and finish_reason == "length":
+        # A thinking model spends its tokens reasoning before it writes anything, so a
+        # small max_tokens runs out first and the answer is empty. Say so plainly.
+        cap = (model_params or {}).get("max_tokens")
+        raise ItemError(None, (
+            f"The model used up max_tokens{f' ({cap})' if cap else ''} before writing any answer. "
+            "Thinking models spend tokens on reasoning first. Raise max_tokens, or turn thinking "
+            'off by adding {"reasoning": {"enabled": false}} to the model parameters.'), retryable=False)
+    if output_text is None:
+        raise ItemError(None, "The model returned an empty answer.", retryable=False)
 
     usage_raw = data.get("usage", {}) or {}
     usage = {
@@ -773,12 +785,27 @@ def _public_job(job: dict) -> dict:
     }
 
 
+def _stop_if_all_failing(job: dict, run: dict, message: str, abort: asyncio.Event) -> None:
+    """Stop a run whose first EARLY_STOP_AFTER requests all failed with one same error and
+    none succeeded. The remaining lines are marked not run; "Retry failed" runs them."""
+    if run["succeeded"] or abort.is_set() or len(run["failures"]) >= EARLY_STOP_AFTER:
+        return
+    run["failures"].append(message)
+    if len(run["failures"]) == EARLY_STOP_AFTER and len(set(run["failures"])) == 1:
+        job["error"] = (f"Stopped early: the first {EARLY_STOP_AFTER} requests all failed with the "
+                        f"same error, so the rest would most likely fail too and cost you for nothing. "
+                        f"The error was: {message} Fix the cause and submit the batch again. If you "
+                        f"want to run the remaining requests anyway, use Retry failed.")
+        abort.set()
+
+
 async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
     """Run the given items (initial run or retry) with concurrency cap + retry."""
     job = _jobs[request_id]
     job["status"] = "running"
     job.setdefault("_recent", collections.deque(maxlen=STATUS_RECENT_ITEMS))
     sem = asyncio.Semaphore(BATCH_CONCURRENCY)
+    run = {"succeeded": 0, "failures": []}      # this run only (a retry starts fresh)
     abort = asyncio.Event()
     job["_abort_event"] = abort
 
@@ -794,7 +821,9 @@ async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
                         job["failed"] += 1
                         return
                     it["status"] = "running"
-                    item_files = _load_files_from_refs(_batch_dir(job), spec.get("file_refs"))
+                    # Reading and base64-encoding a big PDF takes a while; off the loop.
+                    item_files = await asyncio.to_thread(_load_files_from_refs, _batch_dir(job),
+                                                         spec.get("file_refs"))
                     try:
                         record, output = await _process_one_with_retry(
                             client, job["_api_key"], spec["model"], spec["model_params"],
@@ -809,11 +838,15 @@ async def _run_batch_items(request_id: str, custom_ids: list[str]) -> None:
                         it.update(status="failed", record=None, output=None,
                                   http_status=e.http_status, error_message=e.message)
                         job["failed"] += 1
+                        _stop_if_all_failing(job, run, e.message, abort)
                     except Exception as e:
                         it.update(status="failed", record=None, output=None,
                                   http_status=None,
                                   error_message=f"{type(e).__name__}: {e}")
                         job["failed"] += 1
+                        _stop_if_all_failing(job, run, it["error_message"], abort)
+                    else:
+                        run["succeeded"] += 1
                 finally:
                     if it["status"] in ("done", "failed"):
                         _note_outcome(job, cid)
