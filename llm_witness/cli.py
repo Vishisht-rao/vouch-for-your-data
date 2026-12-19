@@ -354,11 +354,18 @@ def _stage_files_in_chunks(c, files, jsonl_path=None):
     big = [p for p in files if os.path.getsize(p) > UPLOAD_CHUNK_LIMIT]
     total_bytes = sum(os.path.getsize(p) for p in files) + (os.path.getsize(jsonl_path) if jsonl_path else 0)
     state = {"session": "", "sent": 0, "files": 0}
-    mb = lambda b: f"{b / 1e6:,.0f}"
+    mb = lambda b: f"{b / 1e6:,.1f}"
+
+    started = time.time()
 
     def show():
-        sys.stderr.write(f"\r  uploading: {mb(state['sent'])} of {mb(total_bytes)} MB sent, "
-                         f"{state['files']:,} of {len(files):,} files done   ")
+        secs, sent = time.time() - started, state["sent"]
+        left = ""
+        if secs > 5 and 0 < sent < total_bytes:
+            rest = (total_bytes - sent) / (sent / secs)
+            left = ", under a minute left" if rest < 60 else f", about {round(rest / 60)} min left"
+        sys.stderr.write(f"\r  uploading: {mb(sent)} of {mb(total_bytes)} MB sent, "
+                         f"{state['files']:,} of {len(files):,} files done{left}   ")
         sys.stderr.flush()
 
     def post(data, uploads):

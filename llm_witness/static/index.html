@@ -983,6 +983,16 @@
 
   // POST a FormData and report bytes sent as they go, which fetch() cannot do. Same
   // sign-in header as apiFetch. Resolves to {status, ok, data}; rejects on a network error.
+  // "about 4 min left", from the average speed so far; '' until there is enough to go on.
+  function timeLeft(done, total, startedAt) {
+    const secs = (Date.now() - startedAt) / 1000;
+    if (secs < 5 || done <= 0 || done >= total) return '';
+    const left = (total - done) / (done / secs);
+    if (left < 60) return ', under a minute left';
+    return `, about ${Math.round(left / 60)} min left`;
+  }
+  const mb1 = b => (b / 1e6).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
   function postWithProgress(url, fd, onProgress) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
@@ -1012,11 +1022,12 @@
     const small = fileList.filter(f => f.size <= UPLOAD_CHUNK_LIMIT);
     const big = fileList.filter(f => f.size > UPLOAD_CHUNK_LIMIT);
     const total = fileList.reduce((a, f) => a + f.size, 0) + (jsonlBlob ? jsonlBlob.size : 0);
-    const mb = b => (b / 1e6).toLocaleString(undefined, { maximumFractionDigits: 0 });
     let session = '', sent = 0, filesDone = 0;
+    const startedAt = Date.now();
     const show = (inFlight = 0) => setStatus('loading',
-      `Uploading files… ${mb(sent + inFlight)} of ${mb(total)} MB sent ` +
-      `(${filesDone.toLocaleString()} of ${fileList.length.toLocaleString()} files). Keep this tab open.`);
+      `Uploading files… ${mb1(sent + inFlight)} of ${mb1(total)} MB sent ` +
+      `(${filesDone.toLocaleString()} of ${fileList.length.toLocaleString()} files)` +
+      `${timeLeft(sent + inFlight, total, startedAt)}. Keep this tab open.`);
 
     async function post(fd, size) {
       if (session) fd.append('upload_session', session);
@@ -1816,13 +1827,13 @@
       // Small batches carry their files in this request, so show MB sent here too; it used
       // to sit on "Submitting batch…" for minutes on a slow connection.
       const inline = uploadSession ? 0 : batchFiles.reduce((a, f) => a + f.size, 0) + jsonlBlob.size;
-      const mbs = b => (b / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 });
-      setStatus('loading', inline > 1e6 ? `Sending your batch… 0 of ${mbs(inline)} MB sent. Keep this tab open.` : 'Submitting batch…');
+      const sendStart = Date.now();
+      setStatus('loading', inline > 1e6 ? `Sending your batch… 0.0 of ${mb1(inline)} MB sent. Keep this tab open.` : 'Submitting batch…');
       const res = await postWithProgress('/api/batch-query', fd, loaded => {
         if (inline > 1e6) {
           setStatus('loading', loaded >= inline
             ? 'Sent. Waiting for the server to start the batch…'
-            : `Sending your batch… ${mbs(loaded)} of ${mbs(inline)} MB sent. Keep this tab open.`);
+            : `Sending your batch… ${mb1(loaded)} of ${mb1(inline)} MB sent${timeLeft(loaded, inline, sendStart)}. Keep this tab open.`);
         }
       });
       const data = res.data;
