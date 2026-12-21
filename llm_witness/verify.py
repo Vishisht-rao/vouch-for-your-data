@@ -50,6 +50,7 @@ import hashlib
 import json
 import os
 import sys
+import unicodedata
 
 import pcc
 
@@ -177,7 +178,10 @@ def compute_file_stats(file_paths, by_hash):
     """
     lines = []
     matched_hashes = set()
-    unrecognized = []
+    unrecognized = []      # failures: a file changed since signing, or unreadable
+    extra = []             # files the record doesn't list at all; set aside, not a failure
+    recorded_names = {unicodedata.normalize("NFC", e["filename"]).lower()
+                      for entries in by_hash.values() for e in entries if e.get("filename")}
     # Show per-item labels only when the record spans more than one item (batch),
     # so a single query's output stays uncluttered.
     items_present = {e["item"] for entries in by_hash.values() for e in entries}
@@ -203,9 +207,17 @@ def compute_file_stats(file_paths, by_hash):
                 if items:
                     where = f"  → item {', '.join(items)}"
             lines.append(("ok", f"{basename} — matches a recorded file{as_note}{where}"))
-        else:
+        elif unicodedata.normalize("NFC", basename).lower() in recorded_names:
+            # Same name as a recorded file, different content: it was changed after signing.
             unrecognized.append(basename)
-            lines.append(("x", f"{basename} — not in the record"))
+            lines.append(("x", f"{basename} — differs from the file the record lists under "
+                               f"this name, so it was changed after it was signed"))
+        else:
+            # Not part of this record at all (say, the PDF of a request that failed and so
+            # was never signed). It can't vouch for anything, so it is set aside. A file
+            # changed and renamed still can't pass: its original then counts as missing.
+            extra.append(basename)
+            lines.append(("extra", f"{basename} — not part of this record, not checked"))
 
     recorded_total = len(by_hash)
     matched = len(matched_hashes)
@@ -214,7 +226,8 @@ def compute_file_stats(file_paths, by_hash):
         "recorded_total": recorded_total,
         "provided": len(file_paths or []),
         "matched": matched,
-        "mismatched": unrecognized,          # provided files matching nothing
+        "mismatched": unrecognized,          # provided files that changed, or can't be read
+        "not_in_record": extra,              # provided files the record doesn't list
         "missing": recorded_total - matched,  # recorded files not provided/verified
     }
     return stats, lines, not_provided
@@ -250,9 +263,16 @@ def _print_file_report(by_hash, stats, lines, not_provided, files):
     # Matches are only listed for a small record. With a batch's worth of files the
     # summary line says it all, and the files that DON'T match are what matter.
     show_matches = n <= MAX_LISTED
+    extra = stats.get("not_in_record") or []
     for mark, msg in lines:
-        if mark != "ok" or show_matches:
-            print(f"           {'✓' if mark == 'ok' else '✗'} {msg}")
+        if mark == "x" or (mark == "ok" and show_matches) or (mark == "extra" and len(extra) <= MAX_LISTED):
+            print(f"           {'✓' if mark == 'ok' else '✗' if mark == 'x' else '·'} {msg}")
+    if len(extra) > MAX_LISTED:
+        print(f"           · {len(extra)} file(s) you gave are not part of this record, so they were "
+              f"not checked (for example {', '.join(extra[:3])}).")
+    if extra:
+        print("           (Files of requests that failed are expected here, since failed requests "
+              "are not signed.)")
     if not_provided:
         names = [_names_of(e) for e in not_provided]
         more = f"; and {len(names) - MAX_LISTED} more" if len(names) > MAX_LISTED else ""
