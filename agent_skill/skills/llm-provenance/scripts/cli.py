@@ -243,13 +243,17 @@ def _check_jsonl_before_upload(jsonl_bytes, files):
     surface only after every file had gone up, which for a few GB of PDFs is a long wait."""
     have = {_name_key(os.path.basename(f)) for f in files}
     bad_json, missing, models = [], [], set()
+    # The same reading the server does: UTF-8, or else the Windows encoding Excel and
+    # Notepad use. Only a file that is neither is refused.
     try:
         text = jsonl_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError as e:
-        line = jsonl_bytes[:e.start].count(b"\n") + 1
-        _die(f"The JSONL is not saved as UTF-8 (line {line} has a character in another encoding, "
-             f"which Excel and some Windows editors use). Save it as UTF-8 and try again. "
-             f"Nothing was uploaded.")
+    except UnicodeDecodeError:
+        try:
+            text = jsonl_bytes.decode("cp1252")
+        except UnicodeDecodeError:
+            _die("The tool can't read the text in this JSONL file. Open it in a text editor and "
+                 "save it again. In the save window, pick \"UTF-8\" if your editor asks which "
+                 "encoding to use. Nothing was uploaded.")
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
@@ -631,14 +635,13 @@ def cmd_query(args):
         _die("a prompt is required — pass --prompt, --prompt-file FILE, or --prompt-file - (stdin)")
     _check_models({args.model})
     paths = _expand_paths(args.files)
-    total = sum(os.path.getsize(p) for p in paths)
-    if total > 70 * 1024 * 1024:
-        # A single prompt carries its files inside one request, which the connection caps
-        # at 100 MB (about 70 MB of files once encoded). Batches upload in parts.
-        _die(f"These files add up to {total / 1e6:,.0f} MB, and a single prompt can carry about "
-             f"70 MB of files. For bigger files use a batch, which uploads in parts, for example:\n"
-             f"  {PROG} batch --prompt \"...\" --files {' '.join(args.files)} --model {args.model}\n"
-             f"Nothing was sent.")
+    # Small files go inside the request. Bigger ones are sent first in parts (the connection
+    # refuses requests over 100 MB), with the MB-sent line showing, like a batch's files.
+    staged = ""
+    if sum(os.path.getsize(p) for p in paths) > 20 * 1024 * 1024:
+        with _client(args) as c:
+            staged = _stage_files_in_chunks(c, paths)
+        paths = []
 
     body = {
         "api_key": api_key,
@@ -647,6 +650,7 @@ def cmd_query(args):
         "model_params": _model_params(args),
         "prompt": prompt,
         "files": [_file_attachment(p) for p in paths],
+        "upload_session": staged,
         "pdf_mode": getattr(args, "pdf_mode", "auto"),
         "query_name": args.query_name or "",
     }

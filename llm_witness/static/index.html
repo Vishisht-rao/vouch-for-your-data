@@ -1084,12 +1084,22 @@
 
   async function checkJsonlBeforeUpload(file, files) {
     // Returns an error message to show, or '' when the JSONL is fine to send.
+    // Read it the way the server does. UTF-8 first, then the Windows encoding that Excel
+    // and Notepad use. A file that is neither can't be read.
+    const buf = await file.arrayBuffer();
     let text;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-    } catch (e) {
-      return 'The JSONL is not saved as UTF-8 (it has characters in another encoding, which Excel ' +
-             'and some Windows editors use). Save it as UTF-8 and submit again. Nothing was uploaded.';
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch (e) {
+      try {
+        text = new TextDecoder('windows-1252', { fatal: true }).decode(buf);
+        // Five byte values mean nothing in that encoding. The server refuses them, so do the same.
+        if (/[\u0081\u008D\u008F\u0090\u009D]/.test(text)) throw new Error('unreadable');
+      }
+      catch (e2) {
+        return 'The tool can\'t read the text in this JSONL file. Open it in a text editor and save ' +
+               'it again. In the save window, pick "UTF-8" if your editor asks which encoding to use. ' +
+               'Nothing was uploaded.';
+      }
     }
     if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);       // Excel's byte-order mark is fine
     const have = new Set(files.map(f => nameKey(f.name)));
@@ -1225,14 +1235,23 @@
   uploadZone.addEventListener('drop', e => { e.preventDefault(); uploadZone.classList.remove('drag-over'); handleFiles(e.dataTransfer.files); });
   fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
 
+  // Files over this size are not read into the page. They are sent in parts when the prompt
+  // is submitted, like a batch's files, so a single prompt can take files of any size.
+  const SINGLE_INLINE_LIMIT = 20 * 1024 * 1024;
   function handleFiles(fileList) {
     for (const file of fileList) {
+      if (file.size > SINGLE_INLINE_LIMIT) {
+        attachedFiles.push({ filename: file.name, mime_type: file.type || 'application/octet-stream',
+                             data_b64: null, file });
+        renderPills();
+        continue;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl   = reader.result;
         const data_b64  = dataUrl.slice(dataUrl.indexOf(',') + 1);
         const mime_type = file.type || 'application/octet-stream';
-        attachedFiles.push({ filename: file.name, mime_type, data_b64 });
+        attachedFiles.push({ filename: file.name, mime_type, data_b64, file });
         renderPills();
       };
       reader.readAsDataURL(file);
@@ -1273,7 +1292,7 @@
       pill.className = 'pill';
       pill.innerHTML = `${escapeHtml(f.filename)} <button class="pill-remove" title="Remove">&times;</button>`;
       pill.querySelector('.pill-remove').addEventListener('click', () => { attachedFiles.splice(i, 1); renderPills(); });
-      pill.insertBefore(pillDownloadBtn(() => base64ToBlob(f.data_b64, f.mime_type), f.filename),
+      pill.insertBefore(pillDownloadBtn(() => f.data_b64 ? base64ToBlob(f.data_b64, f.mime_type) : f.file, f.filename),
                         pill.querySelector('.pill-remove'));
       filePillsEl.appendChild(pill);
     });
@@ -1689,16 +1708,6 @@
 
     if (!modelIsUsable(model.trim())) return;   // typo guard, with its own override
 
-    // A single prompt carries its files inside one request, which the connection caps at
-    // 100 MB (about 70 MB of files once encoded). Say so before sending, with a way out.
-    const encoded = attachedFiles.reduce((a, f) => a + (f.data_b64 || '').length, 0);
-    if (encoded > 95e6) {
-      setStatus('error', `These files add up to about ${Math.round(encoded * 0.75 / 1e6)} MB, and a single ` +
-        'prompt can carry about 70 MB of files. For bigger files use Batch, which uploads files in parts: ' +
-        'choose "Same prompt for every file", or a JSONL with one line. Nothing was sent.');
-      return;
-    }
-
     const query_name = document.getElementById('queryName').value.trim();
     const pdf_mode   = document.getElementById('singlePdfMode').value || 'auto';
 
@@ -1708,11 +1717,26 @@
               status: 'running', error: null, hint: null });
 
     try {
+      // Small files go inside the request. Bigger ones are sent first in parts (the
+      // connection refuses requests over 100 MB), with the MB-sent line showing.
+      const totalSize = attachedFiles.reduce((a, f) => a + (f.file ? f.file.size : 0), 0);
+      let upload_session = '', files = attachedFiles.map(f => ({ filename: f.filename, mime_type: f.mime_type, data_b64: f.data_b64 }));
+      if (totalSize > SINGLE_INLINE_LIMIT) {
+        upload_session = await stageFilesInChunks(attachedFiles.map(f => f.file));
+        if (upload_session === null) {                 // the error is already shown
+          noteRun({ status: 'error', error: statusEl.textContent || 'Uploading the files failed.',
+                    hint: 'Your prompt, settings and attachments are unchanged, so you can submit again.' });
+          submitBtn.disabled = false;
+          return;
+        }
+        files = [];
+        setStatus('loading', 'Sending your prompt…');
+      }
       const res = await apiFetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key, model, model_params, prompt,
-                               files: attachedFiles, query_name, pdf_mode }),
+                               files, upload_session, query_name, pdf_mode }),
       });
       const data = await readResponse(res);
       if (!res.ok) {
@@ -2244,9 +2268,9 @@
       const shownDone = (job.items || []).filter(it => it.status === 'done').length;
       const note = document.createElement('p');
       note.className = 'hint';
-      note.textContent = `This batch has ${(job.items_total || 0).toLocaleString()} requests, so the list below shows ` +
-        `the ${shownDone} most recent results and the failures. ` +
-        (job.status === 'done'
+      note.textContent = `This batch has ${(job.items_total || 0).toLocaleString()} requests. To keep the page ` +
+        `fast, the list below shows only the requests that failed and the ${shownDone} that finished most ` +
+        `recently. ` + (job.status === 'done'
           ? 'Every answer is in the record. Click "Download record + receipt" to get it.'
           : 'Every answer will be in the record you download once the batch is signed.');
       itemsEl.appendChild(note);

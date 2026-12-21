@@ -74,8 +74,6 @@ STATUS_MAX_FAILED = 500
 # Finished runs leave memory this long after they finish; they reload from disk on demand.
 FINISHED_JOB_TTL = float(os.environ.get("FINISHED_JOB_TTL", "600"))
 DISK_JOB_CACHE_SIZE = 16
-# The attached files of a batch that was never signed are removed after this many days.
-UNSIGNED_FILES_DAYS = float(os.environ.get("UNSIGNED_FILES_DAYS", "7"))
 # Uploads are refused, with a plain message, when they would leave less free disk than
 # this. A full disk breaks everything on the machine (sign-ins, other people's batches).
 DISK_RESERVE_BYTES = int(float(os.environ.get("DISK_RESERVE_GB", "2")) * 1024 ** 3)
@@ -329,6 +327,9 @@ class QueryRequest(BaseModel):
     # How PDFs are sent: "auto" (native -> free Cloudflare), "mistral" (paid OCR),
     # "text" (local pypdf), "cloudflare"/"native" to force one. Same set as a batch retry.
     pdf_mode: str = "auto"
+    # Files over the inline size go up first through /api/batch-uploads, in parts, and the
+    # query names that upload here instead of carrying the bytes in `files`.
+    upload_session: str = ""
 
 
 class RetryRequest(BaseModel):
@@ -716,6 +717,10 @@ async def query(request: QueryRequest, rid: str = Depends(current_researcher)):
         raise HTTPException(status_code=400, detail="prompt is required and must be non-empty")
     if request.pdf_mode and request.pdf_mode not in PDF_MODES:
         raise HTTPException(status_code=400, detail=f"Invalid pdf_mode '{request.pdf_mode}'")
+    if request.upload_session.strip():
+        sdir = _upload_session_dir(request.upload_session.strip(), must_exist=True, owner=rid)
+        request.files = request.files + await asyncio.to_thread(_files_from_session, sdir)
+        shutil.rmtree(sdir, ignore_errors=True)
     empty = [f.filename for f in request.files if not f.data_b64.strip()]
     if empty:
         raise HTTPException(status_code=400, detail=f"{', '.join(empty)} {'is' if len(empty) == 1 else 'are'} "
@@ -746,18 +751,22 @@ def _safe_filename(name: str) -> str:
 
 
 def _decode_jsonl(data: bytes) -> str:
-    """The JSONL as text. A byte-order mark (Excel adds one) is fine. Text that is not
-    UTF-8 is refused rather than read with its accented letters replaced by '?', since
-    the damaged prompts would then be signed as if they were the researcher's."""
+    """The JSONL as text. Most files are UTF-8 (a byte-order mark, which Excel adds, is
+    fine). Files saved by Excel or Notepad on Windows often use Windows-1252 instead, which
+    is read as such, so accented letters come through right. Only a file that is neither is
+    refused, since guessing would change its text and the changed prompts would be signed."""
     try:
         return data.decode("utf-8-sig")
-    except UnicodeDecodeError as e:
-        line = data[:e.start].count(b"\n") + 1
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("cp1252")
+    except UnicodeDecodeError:
         raise HTTPException(
             status_code=400,
-            detail=f"The JSONL is not saved as UTF-8 (line {line} has a character in another "
-                   f"encoding, which Excel and some Windows editors use). Save it as UTF-8 "
-                   f"and submit again.")
+            detail="The tool can't read the text in this JSONL file. Open it in a text editor and "
+                   "save it again. In the save window, pick \"UTF-8\" if your editor asks which "
+                   "encoding to use.")
 
 
 def _parse_jsonl(text: str) -> list[dict]:
@@ -1080,6 +1089,18 @@ def _disk_full(cleanup: str | None = None) -> HTTPException:
     return HTTPException(status_code=507, detail=_DISK_FULL_MESSAGE)
 
 
+def _files_from_session(sdir: str) -> list:
+    """The files staged in an upload session, as attachments, in the order they went up."""
+    out = []
+    for ref in _load_upload_manifest(sdir).values():
+        blob = os.path.join(sdir, "files", f"{ref.get('sha256', '')}.bin")
+        with open(blob, "rb") as fh:
+            out.append(FileAttachment(filename=ref["filename"], mime_type=ref.get("mime_type") or
+                                      "application/octet-stream",
+                                      data_b64=base64.b64encode(fh.read()).decode("ascii")))
+    return out
+
+
 def _refuse_name_clash(by_name: dict, ref: dict) -> None:
     """A batch line names its files by filename alone, so two different files with the
     same name (paper1.pdf from two folders, say) can't both be attached: the second
@@ -1103,9 +1124,9 @@ def _load_files_from_refs(batch_dir: str, file_refs: list | None) -> list:
             # Never send the request without its file: the answer would be signed as if
             # the model had read a document it never got.
             raise ItemError(None, (
-                f"{ref.get('filename', 'An attached file')} is no longer on the server (the files "
-                f"of a batch left unsigned are removed after {UNSIGNED_FILES_DAYS:g} days). Sign "
-                "the finished requests, or submit the failed ones again as a new batch."))
+                f"{ref.get('filename', 'An attached file')} is missing on the server, so this "
+                "request can't run. Sign the finished requests, or submit the failed ones again "
+                "as a new batch."))
         if os.path.getsize(blob) == 0:
             raise ItemError(None, f"{ref.get('filename', 'An attached file')} is empty (0 bytes), "
                                   "so there is nothing to send. Check the file and submit it again.")
@@ -1115,37 +1136,6 @@ def _load_files_from_refs(batch_dir: str, file_refs: list | None) -> list:
                 mime_type=ref.get("mime_type", "application/octet-stream"),
                 data_b64=base64.b64encode(fh.read()).decode("ascii")))
     return out
-
-
-_last_files_sweep = 0.0
-
-
-def _sweep_unsigned_batch_files() -> None:
-    """Remove the attached files of batches left unsigned for UNSIGNED_FILES_DAYS. They are
-    kept so failed requests can be retried, but an abandoned batch would otherwise hold
-    its PDFs (GBs, for a big one) on the server for good. At most once an hour."""
-    global _last_files_sweep
-    if time.time() - _last_files_sweep < min(3600, UNSIGNED_FILES_DAYS * 86400 / 4):
-        return
-    _last_files_sweep = time.time()
-    cutoff = time.time() - UNSIGNED_FILES_DAYS * 86400
-    live = {_batch_dir(j) for j in _jobs.values()
-            if j.get("type") == "batch" and j.get("status") in ("pending", "running")}
-    for researcher in _researcher_dirs(None):
-        try:
-            batches = list(os.scandir(researcher.path))
-        except OSError:
-            continue
-        for b in batches:
-            fdir = os.path.join(b.path, "files")
-            if not b.is_dir() or b.path in live or not os.path.isdir(fdir):
-                continue
-            try:
-                newest = max(e.stat().st_mtime for e in os.scandir(b.path) if e.is_file())
-            except (OSError, ValueError):
-                continue
-            if newest < cutoff:
-                shutil.rmtree(fdir, ignore_errors=True)
 
 
 def _write_batch_state(job: dict) -> None:
@@ -1376,7 +1366,6 @@ def _evict_finished() -> None:
         del _jobs[r]
     if gone:
         _release_memory()
-    _sweep_unsigned_batch_files()
 
 
 async def _stage_piece(sdir: str, sfiles: str, up: UploadFile, name: str, index: int,
